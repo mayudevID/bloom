@@ -9,7 +9,7 @@ import '../../../habit/domain/habits_repository.dart';
 import '../../../pomodoro/domain/pomodoros_repository.dart';
 import '../../../todolist/domain/todos_history_repository.dart';
 import '../../../todolist/domain/todos_repository.dart';
-import '../../domian/save_backup_repository.dart';
+import '../../domain/save_backup_repository.dart';
 import '../bloc/settings_cubit.dart';
 
 class SettingsPage extends StatelessWidget {

@@ -7,7 +7,7 @@ import 'package:equatable/equatable.dart';
 
 import '../../../authentication/data/repositories/auth_repository.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
-import '../../domian/save_backup_repository.dart';
+import '../../domain/save_backup_repository.dart';
 
 part 'settings_state.dart';
 
