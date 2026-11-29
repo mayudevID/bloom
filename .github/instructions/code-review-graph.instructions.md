@@ -22,12 +22,12 @@ gives you structural context (callers, dependents, test coverage) that file sear
 
 ### Verify in the source
 
-- Narrow scope with the graph, then read the source. Do not change code from graph output alone.
-- For any non-trivial change, read the implementation and the relevant tests before concluding.
+- Answer from `include_source=True, expand_neighbors=True`; read a file only if truncated.
+- Do not change code from graph output alone: for any non-trivial change,
+  read the implementation and the relevant tests before concluding.
 - Verify the exact source when touching behavior, database logic, migrations, retries, fallbacks,
   recovery, or compatibility code.
-- When the graph and the source disagree, the source wins. The graph may be stale or may not
-  model that relationship.
+- When the graph and the source disagree, the source wins. The graph may be stale.
 - An empty graph result can mean "not indexed" or "not statically visible", not "does not exist".
 
 ### Key Tools
