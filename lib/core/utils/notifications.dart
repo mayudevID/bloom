@@ -51,6 +51,7 @@ class NotificationService {
     required SharedPreferences sharedPreferences,
     required HabitsRepository habitsRepository,
     required LocalUserDataRepository localUserDataRepository,
+    bool requestPermissions = true,
   }) async {
     _sharedPreferences = sharedPreferences;
     _habitsRepository = habitsRepository;
@@ -66,9 +67,13 @@ class NotificationService {
 
     const initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/launcher_icon');
-    const initializationSettingsDarwin = DarwinInitializationSettings();
+    final initializationSettingsDarwin = DarwinInitializationSettings(
+      requestAlertPermission: requestPermissions,
+      requestBadgePermission: requestPermissions,
+      requestSoundPermission: requestPermissions,
+    );
 
-    const initializationSettings = InitializationSettings(
+    final initializationSettings = InitializationSettings(
       android: initializationSettingsAndroid,
       iOS: initializationSettingsDarwin,
       macOS: initializationSettingsDarwin,
@@ -82,7 +87,9 @@ class NotificationService {
     );
 
     await _createAndroidChannels();
-    await _requestPermissions();
+    if (requestPermissions) {
+      await _requestPermissions();
+    }
 
     final launchDetails = await _plugin.getNotificationAppLaunchDetails();
     _pendingLaunchResponse = launchDetails?.notificationResponse;
@@ -556,11 +563,13 @@ Future<void> initializeNotificationService({
   required SharedPreferences sharedPreferences,
   required HabitsRepository habitsRepository,
   required LocalUserDataRepository localUserDataRepository,
+  bool requestPermissions = true,
 }) {
   return NotificationService.initialize(
     sharedPreferences: sharedPreferences,
     habitsRepository: habitsRepository,
     localUserDataRepository: localUserDataRepository,
+    requestPermissions: requestPermissions,
   );
 }
 

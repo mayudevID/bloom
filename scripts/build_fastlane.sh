@@ -122,8 +122,8 @@ if [[ "$PLATFORM" == "android" ]]; then
   fvm flutter build appbundle --release \
     --obfuscate \
     --split-debug-info=./build/appbundle_prod_dysm_android \
-    --flavor production \
-    -t lib/main_production.dart
+    --flavor prod \
+    -t lib/main.dart
 
   echo "📱 Deploy Android via Fastlane..."
   run_fastlane_upload "android" "$FASTLANE_TRACK"
@@ -133,8 +133,8 @@ elif [[ "$PLATFORM" == "ios" ]]; then
   fvm flutter build ipa --release \
     --obfuscate \
     --split-debug-info=./build/prod_dysm_ios \
-    --flavor production \
-    -t lib/main_production.dart
+    --flavor prod \
+    -t lib/main.dart
 
   echo "🍎 Deploy iOS via Fastlane..."
   run_fastlane_upload "ios" "$FASTLANE_TRACK"

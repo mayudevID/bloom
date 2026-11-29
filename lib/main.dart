@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'core/routes/app_route.dart';
 import 'core/routes/route_name.dart';
 import 'features/authentication/data/repositories/auth_repository.dart';
@@ -15,7 +18,6 @@ import 'features/todolist/data/repositories/todo/local_storage_todos_api.dart';
 import 'features/todolist/data/repositories/todo_history/local_storage_history_todos_api.dart';
 import 'features/todolist/domain/todos_history_repository.dart';
 import 'features/todolist/domain/todos_repository.dart';
-import 'firebase_options.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,10 +27,40 @@ import 'features/habit/data/repositories/local_storage_habits_api.dart';
 import 'features/habit/domain/habits_repository.dart';
 import 'features/pomodoro/data/repositories/local_storage_pomodoros_api.dart';
 import 'features/pomodoro/domain/pomodoros_repository.dart';
+import 'core/config/app_config.dart';
 
-void main() async {
-  Bloc.observer = AppBlocObserver();
+const _isFlavorIntegrationTest =
+    bool.fromEnvironment('BLOOM_FLAVOR_INTEGRATION_TEST');
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  Bloc.observer = AppBlocObserver();
+
+  late final AppConfig appConfig;
+  try {
+    appConfig = AppConfig.current();
+    final platform = defaultTargetPlatform;
+    final firebaseOptions = appConfig.firebaseOptionsFor(platform);
+    final packageInfo = await PackageInfo.fromPlatform();
+    appConfig.validateNativeApplicationId(packageInfo.packageName);
+    appConfig.validateApplicationDisplayName(packageInfo.appName);
+
+    await Firebase.initializeApp(options: firebaseOptions);
+    final firebaseApp = Firebase.app();
+    appConfig.validateFirebaseAppId(firebaseApp.options.appId, platform);
+    appConfig.validateFirebaseProjectId(firebaseApp.options.projectId);
+
+    // Native collection defaults are disabled so Android auto-init cannot
+    // record test launches before Flutter applies the test override.
+    await FirebaseAnalytics.instance.setAnalyticsCollectionEnabled(
+      appConfig.isProduction && !_isFlavorIntegrationTest,
+    );
+  } catch (error, stackTrace) {
+    debugPrint('Bloom startup configuration failed: $error\n$stackTrace');
+    runApp(StartupFailureApp(error: error));
+    return;
+  }
+
   // AwesomeNotifications().initialize(
   //   'resource://drawable/res_app_icon',
   //   [
@@ -70,9 +102,6 @@ void main() async {
   //     ),
   //   ],
   // );
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
   final sharedPreferences = await SharedPreferences.getInstance();
   final firebaseFirestore = FirebaseFirestore.instance;
   final firebaseAuth = FirebaseAuth.instance;
@@ -120,6 +149,10 @@ void main() async {
     sharedPreferences: sharedPreferences,
     habitsRepository: habitsRepository,
     localUserDataRepository: localUserDataRepository,
+    // The integration-test define changes this compile-time expression; the
+    // analyzer otherwise sees the default production value here.
+    // ignore: avoid_redundant_argument_values
+    requestPermissions: !_isFlavorIntegrationTest,
   );
   runApp(
     MyApp(
@@ -134,6 +167,29 @@ void main() async {
       sharedPreferences: sharedPreferences,
     ),
   );
+}
+
+class StartupFailureApp extends StatelessWidget {
+  const StartupFailureApp({required this.error, Key? key}) : super(key: key);
+
+  final Object error;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Bloom could not start because its configuration '
+                  'is invalid.\n\n$error'),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class MyApp extends StatelessWidget {

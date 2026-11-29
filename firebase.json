@@ -1,1 +1,87 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"bloom-f3b03","appId":"1:816048962988:android:aea835b2150581b6434e09","fileOutput":"android/app/google-services.json"}},"ios":{"default":{"projectId":"bloom-f3b03","appId":"1:816048962988:ios:63a21e2903bc37f2434e09","uploadDebugSymbols":false,"fileOutput":"ios/Runner/GoogleService-Info.plist"}},"dart":{"lib/firebase_options.dart":{"projectId":"bloom-f3b03","configurations":{"android":"1:816048962988:android:aea835b2150581b6434e09","ios":"1:816048962988:ios:63a21e2903bc37f2434e09"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "bloom-f3b03",
+          "appId": "1:816048962988:android:aea835b2150581b6434e09",
+          "fileOutput": "android/app/src/prod/google-services.json"
+        },
+        "buildConfigurations": {
+          "prod": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:android:aea835b2150581b6434e09",
+            "fileOutput": "android/app/src/prod/google-services.json"
+          },
+          "dev": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:android:3603f781adf00dff434e09",
+            "fileOutput": "android/app/src/dev/google-services.json"
+          }
+        }
+      },
+      "ios": {
+        "default": {
+          "projectId": "bloom-f3b03",
+          "appId": "1:816048962988:ios:63a21e2903bc37f2434e09",
+          "uploadDebugSymbols": false,
+          "fileOutput": "ios/Runner/Firebase/prod/GoogleService-Info.plist"
+        },
+        "buildConfigurations": {
+          "Debug-prod": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:63a21e2903bc37f2434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/prod/GoogleService-Info.plist"
+          },
+          "Profile-prod": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:63a21e2903bc37f2434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/prod/GoogleService-Info.plist"
+          },
+          "Release-prod": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:63a21e2903bc37f2434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/prod/GoogleService-Info.plist"
+          },
+          "Debug-dev": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:14d689c2a19ae5b1434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/dev/GoogleService-Info.plist"
+          },
+          "Profile-dev": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:14d689c2a19ae5b1434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/dev/GoogleService-Info.plist"
+          },
+          "Release-dev": {
+            "projectId": "bloom-f3b03",
+            "appId": "1:816048962988:ios:14d689c2a19ae5b1434e09",
+            "uploadDebugSymbols": false,
+            "fileOutput": "ios/Runner/Firebase/dev/GoogleService-Info.plist"
+          }
+        }
+      },
+      "dart": {
+        "lib/firebase/firebase_options_prod.dart": {
+          "projectId": "bloom-f3b03",
+          "configurations": {
+            "android": "1:816048962988:android:aea835b2150581b6434e09",
+            "ios": "1:816048962988:ios:63a21e2903bc37f2434e09"
+          }
+        },
+        "lib/firebase/firebase_options_dev.dart": {
+          "projectId": "bloom-f3b03",
+          "configurations": {
+            "android": "1:816048962988:android:3603f781adf00dff434e09",
+            "ios": "1:816048962988:ios:14d689c2a19ae5b1434e09"
+          }
+        }
+      }
+    }
+  }
+}
