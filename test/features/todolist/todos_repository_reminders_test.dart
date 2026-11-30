@@ -158,8 +158,20 @@ void main() {
     await repository.saveTodo(task(completed: true));
     expect(reminders.scheduled, isEmpty);
 
-    await repository.saveTodo(task(completed: false));
+    await repository.saveTodo(task());
     expect(reminders.scheduled, contains(7));
+  });
+
+  test('repeated completion intent is idempotent from a stale task snapshot',
+      () async {
+    final stale = task();
+    await repository.createTodo(stale);
+    reminders.calls.clear();
+
+    expect(await repository.setCompletion(stale, true), isTrue);
+    expect(await repository.setCompletion(stale, true), isFalse);
+    expect(api.tasks.single.isChecked, isTrue);
+    expect(reminders.calls, ['reconcile:7']);
   });
 
   test('deletion cancels the schedule and undo through save restores it',
@@ -203,7 +215,9 @@ void main() {
     await repository.createTodo(task());
 
     await expectLater(
-        repository.createTodo(task(title: 'Duplicate')), throwsStateError);
+      repository.createTodo(task(title: 'Duplicate')),
+      throwsStateError,
+    );
     expect(api.tasks.single.title, 'Read a book');
     expect(reminders.calls, ['reconcile:7']);
   });

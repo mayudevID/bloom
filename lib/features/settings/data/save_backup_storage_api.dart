@@ -1,75 +1,126 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/database/account_context.dart';
+import '../../../core/database/app_database.dart';
+import '../../../core/database/feature_daos.dart';
 import '../../authentication/data/models/user_data.dart';
 import 'save_backup_api.dart';
+
+typedef BackupRemoteWriter = Future<void> Function(
+  String collection,
+  String uid,
+  Map<String, dynamic> data,
+);
 
 class SaveBackupStorageApi extends SaveBackupApi {
   SaveBackupStorageApi({
     required SharedPreferences plugin,
-    required FirebaseFirestore firebaseFirestore,
-    required FirebaseAuth firebaseAuth,
+    required AppDatabase database,
+    required AccountContextSession session,
+    FirebaseFirestore? firebaseFirestore,
+    FirebaseAuth? firebaseAuth,
+    BackupRemoteWriter? remoteWriter,
+    String? Function()? authenticatedUid,
   })  : _plugin = plugin,
+        _database = database,
+        _session = session,
         _firebaseFirestore = firebaseFirestore,
-        _firebaseAuth = firebaseAuth;
+        _remoteWriter = remoteWriter,
+        _authenticatedUid =
+            authenticatedUid ?? (() => firebaseAuth?.currentUser?.uid);
 
   final SharedPreferences _plugin;
-  final FirebaseFirestore _firebaseFirestore;
-  final FirebaseAuth _firebaseAuth;
-  final dateFormat = DateFormat("yyyy-MM-dd HH:mm:ss");
+  final AppDatabase _database;
+  final AccountContextSession _session;
+  final FirebaseFirestore? _firebaseFirestore;
+  final BackupRemoteWriter? _remoteWriter;
+  final String? Function() _authenticatedUid;
+  final dateFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
 
-  static const kPomodorosCollectionKey = '__pomodoros_collection_key__';
-  static const kHabitsCollectionKey = '__habits_collection_key__';
-  static const kTodosCollectionKey = '__todos_collection_key__';
   static const kUpdateData = '__update_key__';
+
+  String _updateKey(String uid) {
+    final token = base64Url.encode(utf8.encode(uid)).replaceAll('=', '');
+    return '${kUpdateData}_account_$token';
+  }
 
   @override
   Future<DateTime> backupData(UserData statData) async {
-    final pomodoros = _plugin.getString(kPomodorosCollectionKey);
-    final habits = _plugin.getString(kHabitsCollectionKey);
-    final todos = _plugin.getString(kTodosCollectionKey);
+    final context = _session.requireCurrent();
+    final uid = context.userId;
+    if (_authenticatedUid() != uid) {
+      throw const AccountContextUnavailableException();
+    }
+
+    final snapshot =
+        await AccountDataTransactions(_database).readBackupSnapshot(uid);
+    if (!_session.isCurrent(context)) {
+      throw const AccountContextUnavailableException();
+    }
     final updateAt = DateTime.now();
-
-    await _firebaseFirestore
-        .collection('backupData')
-        .doc(_firebaseAuth.currentUser!.uid)
-        .set(
+    final backup = <String, dynamic>{
+      'pomodorosData': jsonEncode(
+        snapshot.pomodoros.map((item) => item.toJson()).toList(),
+      ),
+      'habitsData': jsonEncode(
+        snapshot.habits.map((item) => item.toJson()).toList(),
+      ),
+      'todosData': jsonEncode(
+        snapshot.tasks.map((item) => item.toJson()).toList(),
+      ),
+      'updatedAt': updateAt.toIso8601String(),
+    };
+    await _writeRemote('backupData', uid, backup);
+    await _writeRemote(
+      'stats',
+      uid,
       {
-        'pomodorosData': pomodoros,
-        'habitsData': habits,
-        'todosData': todos,
-        'updatedAt': updateAt.toIso8601String(),
+        'habitStreak': statData.habitStreak,
+        'taskCompleted': statData.taskCompleted,
+        'totalFocus': statData.totalFocus,
+        'missed': statData.missed,
+        'completed': statData.completed,
+        'streakLeft': statData.streakLeft,
       },
     );
-
-    await _firebaseFirestore
-        .collection('stats')
-        .doc(_firebaseAuth.currentUser!.uid)
-        .set(
-      {
-        "habitStreak": statData.habitStreak,
-        "taskCompleted": statData.taskCompleted,
-        "totalFocus": statData.totalFocus,
-        "missed": statData.missed,
-        "completed": statData.completed,
-        "streakLeft": statData.streakLeft,
-      },
-    );
-
-    await _plugin.setString(kUpdateData, dateFormat.format(updateAt));
+    await _plugin.setString(_updateKey(uid), dateFormat.format(updateAt));
     return updateAt;
+  }
+
+  Future<void> _writeRemote(
+    String collection,
+    String uid,
+    Map<String, dynamic> data,
+  ) async {
+    final writer = _remoteWriter;
+    if (writer != null) {
+      await writer(collection, uid, data);
+      return;
+    }
+    final firestore = _firebaseFirestore;
+    if (firestore == null) {
+      throw StateError('Firebase backup writer is not configured.');
+    }
+    await firestore.collection(collection).doc(uid).set(data);
   }
 
   @override
   DateTime? getUpdateDate() {
-    final stringDate = _plugin.get(kUpdateData);
-    return (stringDate != null) ? dateFormat.parse(stringDate as String) : null;
+    final context = _session.current;
+    if (context == null || _authenticatedUid() != context.userId) return null;
+    final value = _plugin.get(_updateKey(context.userId));
+    return value is String ? dateFormat.parse(value) : null;
   }
 
   @override
-  Future<void> deleteUpdateDate() {
-    return _plugin.remove(kUpdateData);
+  Future<void> deleteUpdateDate() async {
+    final context = _session.current;
+    if (context == null || _authenticatedUid() != context.userId) return;
+    await _plugin.remove(_updateKey(context.userId));
   }
 }

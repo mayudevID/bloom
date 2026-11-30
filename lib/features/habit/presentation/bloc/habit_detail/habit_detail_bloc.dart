@@ -97,45 +97,13 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
       return;
     }
 
-    final checked = _fit(habit.checkedDays, habit.durationDays);
-    if (checked[event.dayIndex] == event.isCompleted) return;
-    checked[event.dayIndex] = event.isCompleted;
-    final records = <Map<String, dynamic>>[];
-    for (final item in habit.occurrences) {
-      final parsed = HabitOccurrence.fromJson(item);
-      if (parsed.dayNumber == event.dayIndex + 1) {
-        records.add(
-          parsed
-              .copyWith(
-                completedAt: event.isCompleted ? now : null,
-                clearCompletion: !event.isCompleted,
-              )
-              .toJson(),
-        );
-      } else {
-        records.add(item);
-      }
-    }
-    final missed = habit.legacyMissed +
-        records
-            .map((record) => HabitOccurrence.fromJson(record))
-            .where(
-              (item) =>
-                  item.statusAt(now, tz.local) == HabitOccurrenceStatus.missed,
-            )
-            .length;
-    final completed = checked.where((value) => value).length;
-    await _saveProgress(
-      habit.copyWith(
-        checkedDays: checked,
-        occurrences: records,
-        missed: missed,
-        streak: completed,
-        streakLeft:
-            (habit.durationDays - completed).clamp(0, habit.durationDays),
-      ),
-      emit,
+    final updated = await _habitsRepository.setOccurrenceCompletion(
+      habitId: habit.habitId,
+      dayNumber: event.dayIndex + 1,
+      isCompleted: event.isCompleted,
+      changedAt: now,
     );
+    await _saveProgress(updated, emit);
   }
 
   Future<void> _saveProgress(
@@ -143,7 +111,6 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
     Emitter<HabitDetailState> emit, {
     List<DateTime?>? scheduledAt,
   }) async {
-    await _habitsRepository.saveHabit(habit);
     final allHabits = await _habitsRepository.getHabits().first;
     final completed = allHabits.fold<int>(
       0,
@@ -196,14 +163,6 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
     }
     return dates;
   }
-
-  List<bool> _fit(List<bool> values, int length) => [
-        ...values.take(length),
-        ...List<bool>.filled(
-          length > values.length ? length - values.length : 0,
-          false,
-        ),
-      ];
 }
 
 HabitModel emptyModel() => HabitModel(

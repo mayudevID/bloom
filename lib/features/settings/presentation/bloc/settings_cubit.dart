@@ -1,10 +1,5 @@
 import 'package:bloc/bloc.dart';
-import '../../../habit/domain/habits_repository.dart';
-import '../../../pomodoro/domain/pomodoros_repository.dart';
-import '../../../todolist/domain/todos_history_repository.dart';
-import '../../../todolist/domain/todos_repository.dart';
 import 'package:equatable/equatable.dart';
-import '../../../../core/utils/notifications.dart';
 
 import '../../../authentication/data/repositories/auth_repository.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
@@ -17,17 +12,9 @@ class SettingsCubit extends Cubit<SettingsState> {
     required AuthRepository authRepository,
     required LocalUserDataRepository localUserDataRepository,
     required SaveBackupRepository saveBackupRepository,
-    required PomodorosRepository pomodorosRepository,
-    required HabitsRepository habitsRepository,
-    required TodosRepository todosRepository,
-    required TodosHistoryRepository todosHistoryRepository,
   })  : _authRepository = authRepository,
         _localUserDataRepository = localUserDataRepository,
         _saveBackupRepository = saveBackupRepository,
-        _pomodorosRepository = pomodorosRepository,
-        _habitsRepository = habitsRepository,
-        _todosRepository = todosRepository,
-        _todosHistoryRepository = todosHistoryRepository,
         super(
           SettingsState.initial(
             saveBackupRepository.getUpdateDate(),
@@ -37,10 +24,6 @@ class SettingsCubit extends Cubit<SettingsState> {
   final AuthRepository _authRepository;
   final LocalUserDataRepository _localUserDataRepository;
   final SaveBackupRepository _saveBackupRepository;
-  final PomodorosRepository _pomodorosRepository;
-  final HabitsRepository _habitsRepository;
-  final TodosRepository _todosRepository;
-  final TodosHistoryRepository _todosHistoryRepository;
 
   Future<void> logOut() async {
     if (state.logoutStatus == LogoutStatus.processing ||
@@ -51,12 +34,6 @@ class SettingsCubit extends Cubit<SettingsState> {
     try {
       await _authRepository.signOut();
       await _localUserDataRepository.deleteUserData();
-      await _pomodorosRepository.clearCompleted();
-      await _habitsRepository.clearCompleted();
-      await reconcileHabitNotifications();
-      await _todosRepository.clearCompleted();
-      await _todosHistoryRepository.clearCompleted();
-      await _saveBackupRepository.deleteUpdateDate();
       emit(state.copyWith(logoutStatus: LogoutStatus.success));
     } catch (e) {
       emit(

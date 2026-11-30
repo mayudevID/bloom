@@ -22,8 +22,8 @@ TaskModel task({
 
 void main() {
   group('TodoReminderPlanner', () {
-    final planner = const TodoReminderPlanner();
-    final capacityPlanner = const TodoReminderCapacityPlanner();
+    const planner = TodoReminderPlanner();
+    const capacityPlanner = TodoReminderCapacityPlanner();
     final now = DateTime(2026, 12, 1, 9);
 
     test('keeps the selected date and time without a five-minute offset', () {
@@ -40,7 +40,7 @@ void main() {
     test('omits disabled, completed, and past tasks', () {
       final plan = planner.plan(
         tasks: [
-          task(id: 1, enabled: false),
+          task(enabled: false),
           task(id: 2, completed: true),
           task(id: 3, dateTime: now),
           task(id: 4),
@@ -57,7 +57,7 @@ void main() {
       final sameTime = DateTime(2026, 12, 5, 10);
       final plan = planner.plan(
         tasks: [
-          task(id: 1, dateTime: sameTime),
+          task(dateTime: sameTime),
           task(id: 2, tag: 'Important', dateTime: sameTime),
           task(id: 3, tag: 'legacy', dateTime: sameTime),
         ],
@@ -79,10 +79,10 @@ void main() {
       final sameTime = DateTime(2026, 12, 5, 10);
       final plan = planner.plan(
         tasks: [
-          task(id: 1, tag: 'Important', dateTime: sameTime),
+          task(tag: 'Important', dateTime: sameTime),
           task(id: 2, tag: 'Important', dateTime: sameTime),
           task(id: 3, tag: 'Important', dateTime: sameTime),
-          task(id: 4, tag: 'Basic', dateTime: sameTime),
+          task(id: 4, dateTime: sameTime),
         ],
         now: now,
         capacity: 2,
@@ -127,6 +127,16 @@ void main() {
       expect(id, lessThan(1000000000));
     });
 
+    test('task notification identities are account scoped', () {
+      final accountA = TaskNotificationIdentity.forTask(17, userId: 'uid-A');
+      final accountB = TaskNotificationIdentity.forTask(17, userId: 'uid-B');
+      expect(accountA, isNot(accountB));
+      expect(
+        accountA,
+        TaskNotificationIdentity.forTask(17, userId: 'uid-A'),
+      );
+    });
+
     test('plans dates through month, year, and DST boundary values unchanged',
         () {
       final values = [
@@ -137,9 +147,9 @@ void main() {
       final plan = planner.plan(
         tasks: [
           for (var i = 0; i < values.length; i++)
-            task(id: i, dateTime: values[i])
+            task(id: i, dateTime: values[i]),
         ],
-        now: DateTime(2026, 12, 1),
+        now: DateTime(2026, 12),
         capacity: 4,
       );
 

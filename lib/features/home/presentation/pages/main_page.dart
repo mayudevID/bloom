@@ -1,12 +1,12 @@
 // ignore_for_file: must_be_immutable, use_build_context_synchronously
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/database/account_context.dart';
+import '../../../../core/database/feature_daos.dart';
+import '../../../../core/database/sqlite_feature_apis.dart';
 import '../../../../core/utils/theme.dart';
-import '../../../habit/domain/habits_repository.dart';
 import '../../../habit/presentation/pages/habit_tracker_page.dart';
-import '../../../pomodoro/domain/pomodoros_repository.dart';
 import '../../../pomodoro/presentation/pages/pomodoro_page.dart';
-import '../../../todolist/domain/todos_repository.dart';
 import '../../../todolist/presentation/pages/todolist_page.dart';
 import '../../domain/load_backup_repository.dart';
 import '../bloc/main/main_cubit.dart';
@@ -22,10 +22,10 @@ class MainPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (context) => MainCubit(
-        pomodorosRepository: context.read<PomodorosRepository>(),
-        habitsRepository: context.read<HabitsRepository>(),
-        todosRepository: context.read<TodosRepository>(),
         loadBackupRepository: context.read<LoadBackupRepository>(),
+        accountSession: context.read<AccountContextSession>(),
+        accountDataTransactions: context.read<AccountDataTransactions>(),
+        featureRepositories: context.read<AccountFeatureRepositories>(),
       )..getDataBackup(isGetData),
       child: const MainPageContent(),
     );
@@ -74,6 +74,15 @@ class MainPageContent extends StatelessWidget {
           } else if (state.status == LoadStatus.finish) {
             Navigator.of(context).pop();
             context.read<MainCubit>().finishToDone();
+          } else if (state.status == LoadStatus.error) {
+            Navigator.of(context).maybePop();
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(state.errorMessage ?? 'Restore failed.'),
+                ),
+              );
           }
         },
         child: IndexedStack(

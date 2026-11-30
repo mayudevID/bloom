@@ -82,8 +82,10 @@ class TodoReminderPlanner {
     required int capacity,
   }) {
     final candidates = tasks
-        .where((task) =>
-            task.isTime && !task.isChecked && task.dateTime.isAfter(now))
+        .where(
+          (task) =>
+              task.isTime && !task.isChecked && task.dateTime.isAfter(now),
+        )
         .toList()
       ..sort((a, b) {
         final timeOrder = a.dateTime.compareTo(b.dateTime);
@@ -95,13 +97,16 @@ class TodoReminderPlanner {
     final count = capacity.clamp(0, candidates.length);
     final scheduled = candidates.take(count).toList();
     if (count > 1 &&
-        scheduled.every((task) =>
-            todoReminderPriority(task.tags) ==
-            TodoReminderPriority.important)) {
+        scheduled.every(
+          (task) =>
+              todoReminderPriority(task.tags) == TodoReminderPriority.important,
+        )) {
       final lastSlot = scheduled.last.dateTime;
-      final basicIndex = candidates.indexWhere((task) =>
-          todoReminderPriority(task.tags) == TodoReminderPriority.basic &&
-          task.dateTime.isAtSameMomentAs(lastSlot));
+      final basicIndex = candidates.indexWhere(
+        (task) =>
+            todoReminderPriority(task.tags) == TodoReminderPriority.basic &&
+            task.dateTime.isAtSameMomentAs(lastSlot),
+      );
       if (basicIndex >= count) scheduled[count - 1] = candidates[basicIndex];
     }
     final scheduledSet = scheduled.toSet();
@@ -117,7 +122,14 @@ class TodoReminderPlanner {
 class TaskNotificationIdentity {
   const TaskNotificationIdentity._();
 
-  static int forTask(int taskId) => 100000000 + taskId.abs() % 100000000;
+  static int forTask(int taskId, {String? userId}) {
+    if (userId == null) return 100000000 + taskId.abs() % 100000000;
+    var hash = 0x811c9dc5;
+    for (final unit in '$userId:task:$taskId'.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return 100000000 + hash % 100000000;
+  }
 }
 
 abstract class TodoReminderService {

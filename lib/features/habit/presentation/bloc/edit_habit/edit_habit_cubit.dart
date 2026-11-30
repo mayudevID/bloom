@@ -198,7 +198,7 @@ class EditHabitCubit extends Cubit<EditHabitState> {
         legacyMissed: _habitModel.legacyMissed,
       );
 
-      await _habitsRepository.saveHabit(newHabitModel);
+      await _habitsRepository.saveHabitSchedule(newHabitModel, now);
       var remindersScheduled = true;
       try {
         await reconcileHabitNotifications();

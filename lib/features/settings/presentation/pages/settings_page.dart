@@ -5,10 +5,6 @@ import '../../../../core/routes/route_name.dart';
 import '../../../../core/utils/theme.dart';
 import '../../../authentication/data/repositories/auth_repository.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
-import '../../../habit/domain/habits_repository.dart';
-import '../../../pomodoro/domain/pomodoros_repository.dart';
-import '../../../todolist/domain/todos_history_repository.dart';
-import '../../../todolist/domain/todos_repository.dart';
 import '../../domain/save_backup_repository.dart';
 import '../bloc/settings_cubit.dart';
 
@@ -22,10 +18,6 @@ class SettingsPage extends StatelessWidget {
         authRepository: context.read<AuthRepository>(),
         localUserDataRepository: context.read<LocalUserDataRepository>(),
         saveBackupRepository: context.read<SaveBackupRepository>(),
-        pomodorosRepository: context.read<PomodorosRepository>(),
-        habitsRepository: context.read<HabitsRepository>(),
-        todosRepository: context.read<TodosRepository>(),
-        todosHistoryRepository: context.read<TodosHistoryRepository>(),
       ),
       child: const SettingsPageContent(),
     );

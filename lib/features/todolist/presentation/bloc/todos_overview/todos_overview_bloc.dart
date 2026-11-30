@@ -16,7 +16,6 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     required TodosHistoryRepository todosHistoryRepository,
     required LocalUserDataRepository localUserDataRepository,
   })  : _todosRepository = todosRepository,
-        _todosHistoryRepository = todosHistoryRepository,
         _localUserDataRepository = localUserDataRepository,
         super(TodosOverviewState()) {
     on<TodosOverviewSubscriptionRequested>(_onSubscriptionRequested);
@@ -29,7 +28,6 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
   }
 
   final TodosRepository _todosRepository;
-  final TodosHistoryRepository _todosHistoryRepository;
   final LocalUserDataRepository _localUserDataRepository;
 
   Future<void> _onSubscriptionRequested(
@@ -54,17 +52,20 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     TodosOverviewTodoCompletionToggled event,
     Emitter<TodosOverviewState> emit,
   ) async {
-    final newTodo = event.todo.copyWith(isChecked: event.isCompleted);
-    await _todosRepository.saveTodo(newTodo);
+    final changed = await _todosRepository.setCompletion(
+      event.todo,
+      event.isCompleted,
+    );
+    if (!changed) return;
     final currUserData = _localUserDataRepository.getUserDataDirect();
     final newUserData = UserData(
       userId: currUserData.userId,
       email: currUserData.email,
       name: currUserData.name,
       habitStreak: currUserData.habitStreak,
-      taskCompleted: (event.isCompleted == true)
+      taskCompleted: event.isCompleted
           ? currUserData.taskCompleted + 1
-          : currUserData.taskCompleted - 1,
+          : (currUserData.taskCompleted - 1).clamp(0, 1 << 31).toInt(),
       totalFocus: currUserData.totalFocus,
       missed: currUserData.missed,
       completed: currUserData.completed,
@@ -77,9 +78,8 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     TodosOverviewTodoDeleted event,
     Emitter<TodosOverviewState> emit,
   ) async {
-    emit(state.copyWith(lastDeletedTodo: () => event.todo));
-    await _todosRepository.deleteTodo(event.todo.taskId.toString());
-    await _todosHistoryRepository.saveTodo(event.todo);
+    final archived = await _todosRepository.moveTodoToHistory(event.todo);
+    emit(state.copyWith(lastDeletedTodo: () => archived));
   }
 
   Future<void> _onUndoDeletionRequested(
@@ -92,8 +92,8 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     );
 
     final todo = state.lastDeletedTodo!;
+    await _todosRepository.restoreTodoFromHistory(todo);
     emit(state.copyWith(lastDeletedTodo: () => null));
-    await _todosRepository.saveTodo(todo);
   }
 
   void _onFilterChanged(

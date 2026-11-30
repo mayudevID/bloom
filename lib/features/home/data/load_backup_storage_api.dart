@@ -1,86 +1,52 @@
-import 'dart:convert';
-
-import '../../habit/data/models/habit_model.dart';
-import 'load_backup_api.dart';
-import '../../pomodoro/data/models/pomodoro_model.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import '../../todolist/data/models/task_model.dart';
+import '../../../core/database/account_context.dart';
+import '../data/load_backup_api.dart';
+import 'load_backup_payload.dart';
+
+typedef LoadBackupReader = Future<Map<String, dynamic>?> Function(String uid);
 
 class LoadBackupStorageApi extends LoadBackupApi {
   LoadBackupStorageApi({
-    required FirebaseFirestore firebaseFirestore,
-    required FirebaseAuth firebaseAuth,
-  })  : _firebaseFirestore = firebaseFirestore,
-        _firebaseAuth = firebaseAuth;
+    required AccountContextSession session,
+    FirebaseFirestore? firebaseFirestore,
+    FirebaseAuth? firebaseAuth,
+    LoadBackupReader? backupReader,
+    String? Function()? authenticatedUid,
+  })  : _session = session,
+        _firebaseFirestore = firebaseFirestore,
+        _backupReader = backupReader,
+        _authenticatedUid =
+            authenticatedUid ?? (() => firebaseAuth?.currentUser?.uid);
 
-  final FirebaseFirestore _firebaseFirestore;
-  final FirebaseAuth _firebaseAuth;
+  final AccountContextSession _session;
+  final FirebaseFirestore? _firebaseFirestore;
+  final LoadBackupReader? _backupReader;
+  final String? Function() _authenticatedUid;
 
   @override
-  Future<List<HabitModel>?> getHabitBackup() async {
-    final data = await _firebaseFirestore
-        .collection('backupData')
-        .doc(_firebaseAuth.currentUser!.uid)
-        .get();
-
-    if (data.exists && data.get('habitsData') != null) {
-      final dataList =
-          List<Map>.from(json.decode(data.get('habitsData')) as List)
-              .map(
-                (jsonMap) =>
-                    HabitModel.fromJson(Map<String, dynamic>.from(jsonMap)),
-              )
-              .toList();
-
-      return dataList;
-    } else {
-      return null;
+  Future<LoadBackupPayload?> getBackup() async {
+    final context = _session.requireCurrent();
+    final uid = context.userId;
+    if (_authenticatedUid() != uid) {
+      throw const AccountContextUnavailableException();
     }
+    final reader = _backupReader;
+    final data = reader == null ? await _readFirestore(uid) : await reader(uid);
+    if (!_session.isCurrent(context) || _authenticatedUid() != uid) {
+      throw const AccountContextUnavailableException();
+    }
+    return data == null ? null : LoadBackupPayload.fromFirestore(data);
   }
 
-  @override
-  Future<List<PomodoroModel>?> getPomodoroBackup() async {
-    final data = await _firebaseFirestore
-        .collection('backupData')
-        .doc(_firebaseAuth.currentUser!.uid)
-        .get();
-
-    if (data.exists && data.get('pomodorosData') != null) {
-      final dataList =
-          List<Map>.from(json.decode(data.get('pomodorosData')) as List)
-              .map(
-                (jsonMap) =>
-                    PomodoroModel.fromJson(Map<String, dynamic>.from(jsonMap)),
-              )
-              .toList();
-
-      return dataList;
-    } else {
-      return null;
+  Future<Map<String, dynamic>?> _readFirestore(String uid) async {
+    final firestore = _firebaseFirestore;
+    if (firestore == null) {
+      throw StateError('Firebase backup reader is not configured.');
     }
-  }
-
-  @override
-  Future<List<TaskModel>?> getTodoBackup() async {
-    final data = await _firebaseFirestore
-        .collection('backupData')
-        .doc(_firebaseAuth.currentUser!.uid)
-        .get();
-
-    if (data.exists && data.get('todosData') != null) {
-      final dataList =
-          List<Map>.from(json.decode(data.get('todosData')) as List)
-              .map(
-                (jsonMap) =>
-                    TaskModel.fromJson(Map<String, dynamic>.from(jsonMap)),
-              )
-              .toList();
-
-      return dataList;
-    } else {
-      return null;
-    }
+    final snapshot = await firestore.collection('backupData').doc(uid).get();
+    if (!snapshot.exists) return null;
+    return snapshot.data();
   }
 }

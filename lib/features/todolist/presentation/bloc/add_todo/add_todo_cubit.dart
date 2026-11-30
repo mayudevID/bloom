@@ -42,17 +42,23 @@ class AddTodoCubit extends Cubit<AddTodoState> {
   Future<void> saveTodo() async {
     if (state.isSaving) return;
     if (state.isTime && !state.isChoose) {
-      emit(state.copyWith(
+      emit(
+        state.copyWith(
           saveError:
-              'Choose a reminder date and time, or turn the reminder off.'));
+              'Choose a reminder date and time, or turn the reminder off.',
+        ),
+      );
       return;
     }
     if (state.isTime && !state.dateTime.isAfter(DateTime.now())) {
-      emit(state.copyWith(
-          saveError: 'Choose a future date and time for the reminder.'));
+      emit(
+        state.copyWith(
+          saveError: 'Choose a future date and time for the reminder.',
+        ),
+      );
       return;
     }
-    emit(state.copyWith(isSaving: true, saveError: null));
+    emit(state.copyWith(isSaving: true));
     try {
       final TaskModel taskModel = TaskModel(
         taskId: Random.secure().nextInt(100000000),
@@ -68,8 +74,12 @@ class AddTodoCubit extends Cubit<AddTodoState> {
       final reminderStatus = await _todosRepository.createTodo(taskModel);
       emit(state.copyWith(isSaving: false, reminderStatus: reminderStatus));
     } on Object catch (error) {
-      emit(state.copyWith(
-          isSaving: false, saveError: 'Task could not be saved: $error'));
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: 'Task could not be saved: $error',
+        ),
+      );
     }
   }
 }

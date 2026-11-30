@@ -27,8 +27,13 @@ class EditTodoCubit extends Cubit<EditTodoState> {
   }
 
   void timeChanged(DateTime time) {
-    emit(state.copyWith(
-        dateTime: time, isChoose: true, hasSelectedNewTime: true));
+    emit(
+      state.copyWith(
+        dateTime: time,
+        isChoose: true,
+        hasSelectedNewTime: true,
+      ),
+    );
   }
 
   void tagsChanged(String value) {
@@ -46,20 +51,30 @@ class EditTodoCubit extends Cubit<EditTodoState> {
   Future<void> saveTodo() async {
     if (state.isSaving) return;
     if (state.isTime && !state.isChoose) {
-      emit(state.copyWith(
+      emit(
+        state.copyWith(
           saveError:
-              'Choose a reminder date and time, or turn the reminder off.'));
+              'Choose a reminder date and time, or turn the reminder off.',
+        ),
+      );
       return;
     }
     if (state.isTime &&
         state.hasSelectedNewTime &&
         !state.dateTime.isAfter(DateTime.now())) {
-      emit(state.copyWith(
-          saveError: 'Choose a future date and time for the reminder.'));
+      emit(
+        state.copyWith(
+          saveError: 'Choose a future date and time for the reminder.',
+        ),
+      );
       return;
     }
-    emit(state.copyWith(
-        editTodoStatus: EditTodoStatus.load, isSaving: true, saveError: null));
+    emit(
+      state.copyWith(
+        editTodoStatus: EditTodoStatus.load,
+        isSaving: true,
+      ),
+    );
     try {
       final TaskModel newTaskModel = TaskModel(
         taskId: _taskModel.taskId,
@@ -87,10 +102,13 @@ class EditTodoCubit extends Cubit<EditTodoState> {
         ),
       );
     } on Object catch (error) {
-      emit(state.copyWith(
+      emit(
+        state.copyWith(
           editTodoStatus: EditTodoStatus.error,
           isSaving: false,
-          saveError: 'Task could not be saved: $error'));
+          saveError: 'Task could not be saved: $error',
+        ),
+      );
     }
   }
 }
