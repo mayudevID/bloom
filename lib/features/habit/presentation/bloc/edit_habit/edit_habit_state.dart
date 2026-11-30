@@ -24,6 +24,7 @@ class EditHabitState extends Equatable {
     required this.selectedIcon,
     required this.editHabitStatus,
     required this.newHabitModel,
+    this.notificationSchedulingFailed = false,
   });
 
   factory EditHabitState.initial(HabitModel habitModel) {
@@ -72,6 +73,7 @@ class EditHabitState extends Equatable {
   final int selectedIcon;
   final EditHabitStatus editHabitStatus;
   final HabitModel newHabitModel;
+  final bool notificationSchedulingFailed;
 
   @override
   List<Object> get props => [
@@ -95,6 +97,7 @@ class EditHabitState extends Equatable {
         selectedIcon,
         editHabitStatus,
         newHabitModel,
+        notificationSchedulingFailed,
       ];
 
   EditHabitState copyWith({
@@ -118,6 +121,7 @@ class EditHabitState extends Equatable {
     int? selectedIcon,
     EditHabitStatus? editHabitStatus,
     HabitModel? newHabitModel,
+    bool? notificationSchedulingFailed,
   }) {
     return EditHabitState(
       iconImg: iconImg ?? this.iconImg,
@@ -140,6 +144,8 @@ class EditHabitState extends Equatable {
       selectedIcon: selectedIcon ?? this.selectedIcon,
       editHabitStatus: editHabitStatus ?? this.editHabitStatus,
       newHabitModel: newHabitModel ?? this.newHabitModel,
+      notificationSchedulingFailed:
+          notificationSchedulingFailed ?? this.notificationSchedulingFailed,
     );
   }
 }

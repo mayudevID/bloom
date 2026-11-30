@@ -7,20 +7,28 @@ part of 'habit_model.dart';
 // **************************************************************************
 
 HabitModel _$HabitModelFromJson(Map<String, dynamic> json) => HabitModel(
-      habitId: json['habitId'] as int,
+      habitId: (json['habitId'] as num).toInt(),
       iconImg: json['iconImg'] as String,
       title: json['title'] as String,
       goals: json['goals'] as String,
       timeOfDay: DateTime.parse(json['timeOfDay'] as String),
-      durationDays: json['durationDays'] as int,
-      missed: json['missed'] as int,
-      streak: json['streak'] as int,
-      streakLeft: json['streakLeft'] as int,
-      dayList: (json['dayList'] as List<dynamic>).map((e) => e as int).toList(),
+      durationDays: (json['durationDays'] as num).toInt(),
+      missed: (json['missed'] as num).toInt(),
+      streak: (json['streak'] as num).toInt(),
+      streakLeft: (json['streakLeft'] as num).toInt(),
+      dayList: (json['dayList'] as List<dynamic>)
+          .map((e) => (e as num).toInt())
+          .toList(),
       checkedDays:
           (json['checkedDays'] as List<dynamic>).map((e) => e as bool).toList(),
       openDays:
           (json['openDays'] as List<dynamic>).map((e) => e as bool).toList(),
+      occurrences: (json['occurrences'] as List<dynamic>?)
+              ?.map((e) => e as Map<String, dynamic>)
+              .toList() ??
+          const [],
+      scheduleVersion: (json['scheduleVersion'] as num?)?.toInt() ?? 0,
+      legacyMissed: (json['legacyMissed'] as num?)?.toInt() ?? 0,
     );
 
 Map<String, dynamic> _$HabitModelToJson(HabitModel instance) =>
@@ -37,4 +45,7 @@ Map<String, dynamic> _$HabitModelToJson(HabitModel instance) =>
       'dayList': instance.dayList,
       'checkedDays': instance.checkedDays,
       'openDays': instance.openDays,
+      'occurrences': instance.occurrences,
+      'scheduleVersion': instance.scheduleVersion,
+      'legacyMissed': instance.legacyMissed,
     };

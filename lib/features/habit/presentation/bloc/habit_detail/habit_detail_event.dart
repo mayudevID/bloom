@@ -7,15 +7,19 @@ abstract class HabitDetailEvent extends Equatable {
   List<Object> get props => [];
 }
 
-class HabitChanged extends HabitDetailEvent {
-  const HabitChanged({
-    required this.missed,
-    required this.streak,
-    required this.streakLeft,
-    required this.checkedDays,
+class HabitRefreshRequested extends HabitDetailEvent {
+  const HabitRefreshRequested();
+}
+
+class HabitCompletionToggled extends HabitDetailEvent {
+  const HabitCompletionToggled({
+    required this.dayIndex,
+    required this.isCompleted,
   });
-  final int missed;
-  final int streak;
-  final int streakLeft;
-  final List<bool> checkedDays;
+
+  final int dayIndex;
+  final bool isCompleted;
+
+  @override
+  List<Object> get props => [dayIndex, isCompleted];
 }

@@ -10,16 +10,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../features/authentication/data/models/user_data.dart';
-import '../../features/authentication/data/repositories/local_auth_repository.dart';
 import '../../features/habit/data/models/habit_model.dart';
 import '../../features/habit/domain/habits_repository.dart';
+import '../../features/habit/domain/habit_schedule_engine.dart';
+import '../../features/habit/domain/habit_occurrence.dart';
+import '../../features/habit/domain/habit_reminder_planner.dart';
 import '../../features/pomodoro/data/models/pomodoro_model.dart';
 import '../../features/pomodoro/domain/pomodoro_runtime.dart';
 import '../../features/todolist/data/models/task_model.dart';
 import '../routes/route_name.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+class _HabitReminderCandidate {
+  const _HabitReminderCandidate({
+    required this.key,
+    required this.habit,
+    required this.reminderAt,
+    required this.id,
+  });
+
+  final String key;
+  final HabitModel habit;
+  final DateTime reminderAt;
+  final int id;
+}
 
 @pragma('vm:entry-point')
 Future<void> onBackgroundNotificationResponse(
@@ -30,7 +45,7 @@ class NotificationService {
   NotificationService._();
 
   static const String _taskChannelId = 'task_channel';
-  static const String _habitChannelId = 'habit_channel';
+  static const String _habitChannelId = 'habit_alarm_v2';
   static const String _pomodoroChannelId = 'pomodoro_completion_v2';
   static const MethodChannel _pomodoroChannel = MethodChannel('bloom/pomodoro');
 
@@ -39,6 +54,9 @@ class NotificationService {
   static const String _todosCollectionKey = '__todos_collection_key__';
   static const String _habitsCollectionKey = '__habits_collection_key__';
   static const String _habitSchedulesKey = '__habit_notification_schedules__';
+  static const String _habitNotificationIdsKey =
+      '__habit_notification_ids_v2__';
+  static const String _habitImmediateKey = '__habit_immediate_reminders_v2__';
 
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -47,18 +65,16 @@ class NotificationService {
   static bool _hasProcessedInitialResponse = false;
   static SharedPreferences? _sharedPreferences;
   static HabitsRepository? _habitsRepository;
-  static LocalUserDataRepository? _localUserDataRepository;
   static NotificationResponse? _pendingLaunchResponse;
+  static Future<void> _habitReconciliationQueue = Future<void>.value();
 
   static Future<void> initialize({
     required SharedPreferences sharedPreferences,
     required HabitsRepository habitsRepository,
-    required LocalUserDataRepository localUserDataRepository,
     bool requestPermissions = true,
   }) async {
     _sharedPreferences = sharedPreferences;
     _habitsRepository = habitsRepository;
-    _localUserDataRepository = localUserDataRepository;
 
     if (_isInitialized) {
       return;
@@ -155,62 +171,7 @@ class NotificationService {
   }
 
   static Future<void> processDueHabitNotifications() async {
-    final sharedPreferences = _sharedPreferences;
-    if (sharedPreferences == null) {
-      return;
-    }
-
-    final raw = sharedPreferences.getString(_habitSchedulesKey);
-    if (raw == null || raw.isEmpty) {
-      return;
-    }
-
-    final Map<String, dynamic> decoded =
-        Map<String, dynamic>.from(json.decode(raw) as Map);
-    final now = tz.TZDateTime.now(tz.local);
-
-    var hasChanged = false;
-    final updatedSchedules = <String, int>{};
-
-    for (final entry in decoded.entries) {
-      final scheduleId = int.tryParse(entry.key);
-      final scheduledMillis = entry.value as int?;
-      if (scheduleId == null || scheduledMillis == null) {
-        hasChanged = true;
-        continue;
-      }
-
-      final habitId = scheduleId ~/ 10;
-      final day = scheduleId % 10;
-      final habit = _getHabitById(habitId);
-      if (habit == null || !habit.dayList.contains(day)) {
-        hasChanged = true;
-        continue;
-      }
-
-      var nextDue = tz.TZDateTime.fromMillisecondsSinceEpoch(
-        tz.local,
-        scheduledMillis,
-      );
-
-      while (!nextDue.isAfter(now)) {
-        final didUpdate = await _markHabitNotificationDisplayed(habitId);
-        if (!didUpdate) {
-          break;
-        }
-        nextDue = nextDue.add(const Duration(days: 7));
-        hasChanged = true;
-      }
-
-      updatedSchedules[entry.key] = nextDue.millisecondsSinceEpoch;
-    }
-
-    if (hasChanged || updatedSchedules.length != decoded.length) {
-      await sharedPreferences.setString(
-        _habitSchedulesKey,
-        json.encode(updatedSchedules),
-      );
-    }
+    await reconcileHabitNotifications();
   }
 
   static Future<void> _createAndroidChannels() async {
@@ -232,9 +193,10 @@ class NotificationService {
     await androidPlatform.createNotificationChannel(
       const AndroidNotificationChannel(
         _habitChannelId,
-        'Habits notifications',
-        description: 'Notification channel for habit reminder',
+        'Habit alarms',
+        description: 'Five-minute reminders for scheduled habit occurrences',
         importance: Importance.max,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
       ),
     );
     await androidPlatform.createNotificationChannel(
@@ -255,6 +217,8 @@ class NotificationService {
     final androidPlatform = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await androidPlatform?.requestNotificationsPermission();
+    // Retain the existing Pomodoro exact-alarm access flow. Habit reminders
+    // fall back to inexact scheduling when that access is unavailable.
     await androidPlatform?.requestExactAlarmsPermission();
 
     final iosPlatform = _plugin.resolvePlatformSpecificImplementation<
@@ -284,6 +248,7 @@ class NotificationService {
     required String channelId,
     required String channelName,
     required String channelDescription,
+    bool habitAlarm = false,
   }) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
@@ -292,14 +257,22 @@ class NotificationService {
         channelDescription: channelDescription,
         importance: Importance.max,
         priority: Priority.high,
+        category: habitAlarm ? AndroidNotificationCategory.alarm : null,
+        audioAttributesUsage: habitAlarm
+            ? AudioAttributesUsage.alarm
+            : AudioAttributesUsage.notification,
+        vibrationPattern:
+            habitAlarm ? Int64List.fromList([0, 350, 200, 350]) : null,
       ),
-      iOS: const DarwinNotificationDetails(
+      iOS: DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
         presentBanner: true,
         presentList: true,
-        interruptionLevel: InterruptionLevel.active,
+        interruptionLevel: habitAlarm
+            ? InterruptionLevel.timeSensitive
+            : InterruptionLevel.active,
       ),
       macOS: const DarwinNotificationDetails(
         presentAlert: true,
@@ -309,26 +282,6 @@ class NotificationService {
         presentList: true,
       ),
     );
-  }
-
-  static tz.TZDateTime _nextWeekdayDateTime(DateTime source, int weekday) {
-    var scheduled = DateTime(
-      DateTime.now().year,
-      DateTime.now().month,
-      DateTime.now().day,
-      source.hour,
-      source.minute,
-    );
-
-    while (scheduled.weekday != weekday || !scheduled.isAfter(DateTime.now())) {
-      scheduled = scheduled.add(const Duration(days: 1));
-    }
-
-    return tz.TZDateTime.from(scheduled, tz.local);
-  }
-
-  static int _habitNotificationId(int habitId, int day) {
-    return (habitId * 10) + day;
   }
 
   static Map<String, dynamic> _payloadFor(String type, int id, {int? day}) {
@@ -375,9 +328,12 @@ class NotificationService {
     }
 
     if (type == _habitType) {
-      await _markHabitNotificationDisplayed(id);
       final habit = _getHabitById(id);
-      if (habit != null) {
+      final occurrenceId = data['occurrenceId'] as String?;
+      final occurrenceIsCurrent = occurrenceId == null ||
+          habit?.occurrences.any((item) => item['id'] == occurrenceId) == true;
+      if (habit != null && occurrenceIsCurrent) {
+        await processDueHabitNotifications();
         appNavigatorKey.currentState
             ?.pushNamed(RouteName.HABITDETAIL, arguments: habit);
       }
@@ -420,72 +376,20 @@ class NotificationService {
       return null;
     }
 
-    final habits = List<Map>.from(json.decode(habitsJson) as List)
-        .map(
-          (jsonMap) => HabitModel.fromJson(Map<String, dynamic>.from(jsonMap)),
-        )
-        .toList();
-
-    final targetIndex = habits.indexWhere((habit) => habit.habitId == id);
-    if (targetIndex < 0) {
+    try {
+      final habits = List<Map>.from(json.decode(habitsJson) as List)
+          .map(
+            (jsonMap) =>
+                HabitModel.fromJson(Map<String, dynamic>.from(jsonMap)),
+          )
+          .toList();
+      for (final habit in habits) {
+        if (habit.habitId == id) return habit;
+      }
+      return null;
+    } on Object {
       return null;
     }
-
-    return habits[targetIndex];
-  }
-
-  static Future<bool> _markHabitNotificationDisplayed(int habitId) async {
-    final habit = _getHabitById(habitId);
-    if (habit == null) {
-      return false;
-    }
-
-    final openDaysVal = habit.openDays.where((item) => item == true).length;
-    if (openDaysVal >= habit.openDays.length) {
-      return false;
-    }
-
-    final newOpenDays = List<bool>.from(habit.openDays);
-    newOpenDays[openDaysVal] = true;
-
-    final newHabitModel = HabitModel(
-      habitId: habit.habitId,
-      iconImg: habit.iconImg,
-      title: habit.title,
-      goals: habit.goals,
-      timeOfDay: habit.timeOfDay,
-      durationDays: habit.durationDays,
-      missed: habit.missed + 1,
-      streak: habit.streak,
-      streakLeft: habit.streakLeft,
-      dayList: habit.dayList,
-      checkedDays: habit.checkedDays,
-      openDays: newOpenDays,
-    );
-
-    final habitsRepository = _habitsRepository;
-    final localUserDataRepository = _localUserDataRepository;
-    if (habitsRepository == null || localUserDataRepository == null) {
-      return false;
-    }
-
-    await habitsRepository.saveHabit(newHabitModel);
-
-    final oldUserData = localUserDataRepository.getUserDataDirect();
-    final newUserData = UserData(
-      userId: oldUserData.userId,
-      email: oldUserData.email,
-      name: oldUserData.name,
-      habitStreak: oldUserData.habitStreak,
-      taskCompleted: oldUserData.taskCompleted,
-      totalFocus: oldUserData.totalFocus,
-      missed: oldUserData.missed + 1,
-      completed: oldUserData.completed,
-      streakLeft: oldUserData.streakLeft,
-    );
-
-    await localUserDataRepository.saveUserData(newUserData);
-    return true;
   }
 
   static Future<void> scheduleTaskNotification(TaskModel taskModel) async {
@@ -513,31 +417,262 @@ class NotificationService {
   static Future<void> scheduleHabitNotification(
     HabitModel habitModel,
     int day,
-  ) async {
-    final scheduledDate = _nextWeekdayDateTime(habitModel.timeOfDay, day);
-    final notificationId = _habitNotificationId(habitModel.habitId, day);
+  ) =>
+      reconcileHabitNotifications();
 
-    await _plugin.zonedSchedule(
-      id: notificationId,
-      title: 'Upcoming Habit - ${habitModel.title}',
-      body:
-          '${habitModel.habitId} - ${DateFormat('jm').format(habitModel.timeOfDay)}',
-      scheduledDate: scheduledDate,
-      notificationDetails: _notificationDetails(
-        channelId: _habitChannelId,
-        channelName: 'Habits notifications',
-        channelDescription: 'Notification channel for habit reminder',
-      ),
-      payload: json.encode(
-        _payloadFor(_habitType, habitModel.habitId, day: day),
-      ),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+  static Future<void> reconcileHabitNotifications() {
+    final result = _habitReconciliationQueue.then(
+      (_) => _reconcileHabitNotifications(),
     );
+    _habitReconciliationQueue =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
 
-    await _upsertHabitSchedule(
-      notificationId,
-      scheduledDate.millisecondsSinceEpoch,
+  static Future<void> _reconcileHabitNotifications() async {
+    final preferences = _sharedPreferences;
+    final habitsRepository = _habitsRepository;
+    if (preferences == null || habitsRepository == null) return;
+
+    try {
+      final timezone = await FlutterTimezone.getLocalTimezone();
+      if (tz.local.name != timezone.identifier) {
+        tz.setLocalLocation(tz.getLocation(timezone.identifier));
+      }
+    } on Object {
+      // Use the last valid timezone if the platform lookup is temporarily unavailable.
+    }
+
+    var habits = await habitsRepository.getHabits().first;
+    const scheduler = HabitScheduleEngine();
+    for (final legacy in habits.where((habit) => habit.scheduleVersion < 1)) {
+      final legacyProgress = [
+        legacy.checkedDays.where((value) => value).length,
+        legacy.openDays.where((value) => value).length,
+      ].reduce((a, b) => a > b ? a : b).clamp(0, legacy.durationDays);
+      final remaining = legacy.durationDays - legacyProgress;
+      final weekdays = legacy.dayList
+          .toSet()
+          .where((day) => day >= 1 && day <= 7)
+          .toList()
+        ..sort();
+      final normalizedWeekdays = weekdays.isEmpty
+          ? <int>[tz.TZDateTime.now(tz.local).weekday]
+          : weekdays;
+      final generated = remaining == 0
+          ? const <HabitOccurrence>[]
+          : scheduler.generate(
+              habitId: legacy.habitId,
+              startReference: scheduler.now,
+              duration: remaining,
+              weekdays: normalizedWeekdays,
+              hour: legacy.timeOfDay.hour,
+              minute: legacy.timeOfDay.minute,
+              location: tz.local,
+            );
+      final migrated = legacy.copyWith(
+        occurrences: generated.map((item) {
+          final dayNumber = legacyProgress + item.dayNumber;
+          return HabitOccurrence(
+            id: '${legacy.habitId}:$dayNumber',
+            dayNumber: dayNumber,
+            scheduledAt: item.scheduledAt,
+          ).toJson();
+        }).toList(),
+        scheduleVersion: 1,
+        legacyMissed: legacy.missed,
+      );
+      await habitsRepository.saveHabit(migrated);
+    }
+    for (final habit in habits.where((item) => item.scheduleVersion >= 1)) {
+      final occurrences = habit.occurrences
+          .map((record) => HabitOccurrence.fromJson(record))
+          .toList()
+        ..sort((a, b) => a.dayNumber.compareTo(b.dayNumber));
+      if (!occurrences.any(
+        (item) =>
+            item.scheduledAt.isAfter(scheduler.now) &&
+            item.timeZoneName != null &&
+            item.timeZoneName != tz.local.name,
+      )) {
+        continue;
+      }
+      final preserved = occurrences
+          .where((item) => !item.scheduledAt.isAfter(scheduler.now))
+          .toList();
+      final remaining = (habit.durationDays - preserved.length).clamp(0, 100);
+      final weekdays = habit.dayList
+          .toSet()
+          .where((day) => day >= 1 && day <= 7)
+          .toList()
+        ..sort();
+      final generated = remaining == 0
+          ? const <HabitOccurrence>[]
+          : scheduler
+              .generate(
+                habitId: habit.habitId,
+                startReference: scheduler.now,
+                duration: remaining,
+                weekdays: weekdays.isEmpty
+                    ? [tz.TZDateTime.now(tz.local).weekday]
+                    : weekdays,
+                hour: habit.timeOfDay.hour,
+                minute: habit.timeOfDay.minute,
+                location: tz.local,
+              )
+              .map(
+                (item) => HabitOccurrence(
+                  id: '${habit.habitId}:${preserved.length + item.dayNumber}',
+                  dayNumber: preserved.length + item.dayNumber,
+                  scheduledAt: item.scheduledAt,
+                ),
+              );
+      await habitsRepository.saveHabit(
+        habit.copyWith(
+          occurrences: [...preserved, ...generated]
+              .map((item) => item.toJson())
+              .toList(),
+        ),
+      );
+    }
+    habits = await habitsRepository.getHabits().first;
+    final rawIds = preferences.getString(_habitNotificationIdsKey);
+    final ids = rawIds == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(json.decode(rawIds) as Map);
+    final pending = await _plugin.pendingNotificationRequests();
+    final pendingById = {for (final item in pending) item.id: item};
+    final pendingHabitIds = <int>{};
+    for (final item in pending) {
+      final mapped = ids.values.contains(item.id);
+      if (mapped) pendingHabitIds.add(item.id);
+      final payload = item.payload;
+      if (!mapped && payload != null) {
+        try {
+          final decoded =
+              Map<String, dynamic>.from(json.decode(payload) as Map);
+          if (decoded['type'] == _habitType &&
+              decoded['occurrenceId'] == null) {
+            await _plugin.cancel(id: item.id); // Remove legacy weekly reminder.
+          }
+        } on Object {
+          // Ignore unrelated or malformed notification payloads.
+        }
+      }
+    }
+
+    final now = tz.TZDateTime.now(tz.local);
+    final native = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final exactAllowed = defaultTargetPlatform != TargetPlatform.android ||
+        (await native?.canScheduleExactNotifications() ?? false);
+    final otherPendingCount = pending.length - pendingHabitIds.length;
+    final int budget = defaultTargetPlatform == TargetPlatform.iOS
+        ? (64 - otherPendingCount).clamp(0, 64)
+        : (40 - otherPendingCount).clamp(0, 40);
+    final planned = const HabitReminderPlanner()
+        .plan(habits: habits, now: now, capacity: 10000);
+    final activeKeys = planned
+        .map(
+          (reminder) => '${reminder.habit.habitId}:${reminder.occurrence.id}',
+        )
+        .toSet();
+    ids.removeWhere((key, _) => !activeKeys.contains(key));
+    final allocations = <String, int>{
+      for (final entry in ids.entries)
+        if (entry.value is int) entry.key: entry.value as int,
+    };
+    final occupied = pendingById.keys.toSet()..removeAll(allocations.values);
+    final all = planned.map((reminder) {
+      final key = '${reminder.habit.habitId}:${reminder.occurrence.id}';
+      final id = const HabitNotificationIdAllocator().allocate(
+        key: key,
+        allocations: allocations,
+        occupied: occupied,
+      );
+      allocations[key] = id;
+      ids[key] = id;
+      return _HabitReminderCandidate(
+        key: key,
+        habit: reminder.habit,
+        reminderAt: reminder.reminderAt,
+        id: id,
+      );
+    }).toList();
+    final selected = all.take(budget).toList();
+    final selectedIds = selected.map((item) => item.id).toSet();
+    for (final oldId in pendingHabitIds.difference(selectedIds)) {
+      await _plugin.cancel(id: oldId);
+    }
+    // Persist stable allocations before platform calls. If scheduling fails
+    // partway through, the next reconciliation reuses the same IDs and
+    // replaces any requests that were already accepted.
+    await preferences.setString(_habitNotificationIdsKey, json.encode(ids));
+
+    final immediateRaw = preferences.getString(_habitImmediateKey);
+    final immediate = immediateRaw == null
+        ? <String>{}
+        : (json.decode(immediateRaw) as List).whereType<String>().toSet();
+    immediate.retainWhere(activeKeys.contains);
+    for (final item in selected) {
+      final scheduledDate = tz.TZDateTime.from(item.reminderAt, tz.local);
+      final occurrenceId = item.key.substring(item.key.indexOf(':') + 1);
+      final payload = json.encode({
+        'type': _habitType,
+        'id': item.habit.habitId,
+        'occurrenceId': occurrenceId,
+        'day': item.habit.occurrences
+            .firstWhere((x) => x['id'] == occurrenceId)['dayNumber'],
+      });
+      final details = _notificationDetails(
+        channelId: _habitChannelId,
+        channelName: 'Habit alarms',
+        channelDescription:
+            'Five-minute reminders for scheduled habit occurrences',
+        habitAlarm: true,
+      );
+      if (scheduledDate.isAfter(now)) {
+        await _plugin.zonedSchedule(
+          id: item.id,
+          title: 'Upcoming Habit - ${item.habit.title}',
+          body:
+              'Starts at ${DateFormat('jm').format(DateTime.parse(item.habit.occurrences.firstWhere((x) => x['id'] == occurrenceId)['scheduledAt'] as String))}',
+          scheduledDate: scheduledDate,
+          notificationDetails: details,
+          payload: payload,
+          androidScheduleMode: exactAllowed
+              ? AndroidScheduleMode.exactAllowWhileIdle
+              : AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      } else if (DateTime.parse(
+            item.habit.occurrences
+                    .firstWhere((x) => x['id'] == occurrenceId)['scheduledAt']
+                as String,
+          ).isAfter(now) &&
+          immediate.add(item.key)) {
+        await _plugin.show(
+          id: item.id,
+          title: 'Upcoming Habit - ${item.habit.title}',
+          body: 'Your habit starts soon.',
+          notificationDetails: details,
+          payload: payload,
+        );
+        await preferences.setString(
+          _habitImmediateKey,
+          json.encode(immediate.toList()),
+        );
+      }
+    }
+    await preferences.setString(
+      _habitImmediateKey,
+      json.encode(immediate.toList()),
+    );
+    await preferences.setString(
+      _habitSchedulesKey,
+      json.encode({
+        for (final item in selected)
+          '${item.id}': item.reminderAt.millisecondsSinceEpoch,
+      }),
     );
   }
 
@@ -624,71 +759,54 @@ class NotificationService {
   static Future<void> cancelTask(int taskId) => _plugin.cancel(id: taskId);
 
   static Future<void> cancelHabit(int habitId, int day) async {
-    final notificationId = _habitNotificationId(habitId, day);
-    await _plugin.cancel(id: notificationId);
-    await _removeHabitSchedule(notificationId);
+    final preferences = _sharedPreferences;
+    final raw = preferences?.getString(_habitNotificationIdsKey);
+    if (preferences == null || raw == null) return;
+    final ids = Map<String, dynamic>.from(json.decode(raw) as Map);
+    final keys = ids.keys.where((key) => key.startsWith('$habitId:')).toList();
+    final removedIds = <int>{};
+    for (final key in keys) {
+      final id = ids.remove(key);
+      if (id is int) {
+        removedIds.add(id);
+        await _plugin.cancel(id: id);
+      }
+    }
+    await preferences.setString(_habitNotificationIdsKey, json.encode(ids));
+    final immediateRaw = preferences.getString(_habitImmediateKey);
+    if (immediateRaw != null) {
+      final immediate = (json.decode(immediateRaw) as List)
+          .whereType<String>()
+          .where((key) => !key.startsWith('$habitId:'))
+          .toList();
+      await preferences.setString(_habitImmediateKey, json.encode(immediate));
+    }
+    final schedulesRaw = preferences.getString(_habitSchedulesKey);
+    if (schedulesRaw != null) {
+      final schedules = Map<String, dynamic>.from(
+        json.decode(schedulesRaw) as Map,
+      );
+      schedules.removeWhere((id, _) => removedIds.contains(int.tryParse(id)));
+      await preferences.setString(
+        _habitSchedulesKey,
+        json.encode(schedules),
+      );
+    }
   }
 
   static Future<void> cancelHabitAll(HabitModel habitModel) async {
-    for (final day in habitModel.dayList) {
-      await cancelHabit(habitModel.habitId, day);
-    }
-  }
-
-  static Future<void> _upsertHabitSchedule(
-    int notificationId,
-    int scheduledMillis,
-  ) async {
-    final sharedPreferences = _sharedPreferences;
-    if (sharedPreferences == null) {
-      return;
-    }
-
-    final currentRaw = sharedPreferences.getString(_habitSchedulesKey);
-    final currentMap = currentRaw == null || currentRaw.isEmpty
-        ? <String, dynamic>{}
-        : Map<String, dynamic>.from(json.decode(currentRaw) as Map);
-
-    currentMap['$notificationId'] = scheduledMillis;
-
-    await sharedPreferences.setString(
-      _habitSchedulesKey,
-      json.encode(currentMap),
-    );
-  }
-
-  static Future<void> _removeHabitSchedule(int notificationId) async {
-    final sharedPreferences = _sharedPreferences;
-    if (sharedPreferences == null) {
-      return;
-    }
-
-    final currentRaw = sharedPreferences.getString(_habitSchedulesKey);
-    if (currentRaw == null || currentRaw.isEmpty) {
-      return;
-    }
-
-    final currentMap =
-        Map<String, dynamic>.from(json.decode(currentRaw) as Map);
-    currentMap.remove('$notificationId');
-
-    await sharedPreferences.setString(
-      _habitSchedulesKey,
-      json.encode(currentMap),
-    );
+    await cancelHabit(habitModel.habitId, 0);
   }
 }
 
 Future<void> initializeNotificationService({
   required SharedPreferences sharedPreferences,
   required HabitsRepository habitsRepository,
-  required LocalUserDataRepository localUserDataRepository,
   bool requestPermissions = true,
 }) {
   return NotificationService.initialize(
     sharedPreferences: sharedPreferences,
     habitsRepository: habitsRepository,
-    localUserDataRepository: localUserDataRepository,
     requestPermissions: requestPermissions,
   );
 }
@@ -699,6 +817,10 @@ Future<void> processInitialNotificationIfAny() {
 
 Future<void> processDueHabitNotifications() {
   return NotificationService.processDueHabitNotifications();
+}
+
+Future<void> reconcileHabitNotifications() {
+  return NotificationService.reconcileHabitNotifications();
 }
 
 Future<void> createTaskNotification(TaskModel taskModel) {

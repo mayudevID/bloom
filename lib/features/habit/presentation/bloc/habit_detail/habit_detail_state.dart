@@ -7,13 +7,19 @@ class HabitDetailState extends Equatable {
     this.streak = 0,
     this.streakLeft = 0,
     List<bool>? checkedDays,
-  }) : checkedDays = checkedDays ?? [];
+    List<bool>? openDays,
+    List<DateTime?>? scheduledAt,
+  })  : checkedDays = List.unmodifiable(checkedDays ?? []),
+        openDays = List.unmodifiable(openDays ?? []),
+        scheduledAt = List.unmodifiable(scheduledAt ?? []);
 
   final HabitModel? initialHabit;
   final int missed;
   final int streak;
   final int streakLeft;
   final List<bool> checkedDays;
+  final List<bool> openDays;
+  final List<DateTime?> scheduledAt;
 
   HabitDetailState copyWith({
     HabitModel? initialHabit,
@@ -21,6 +27,8 @@ class HabitDetailState extends Equatable {
     int? streak,
     int? streakLeft,
     List<bool>? checkedDays,
+    List<bool>? openDays,
+    List<DateTime?>? scheduledAt,
   }) {
     return HabitDetailState(
       initialHabit: initialHabit ?? this.initialHabit,
@@ -28,6 +36,8 @@ class HabitDetailState extends Equatable {
       streak: streak ?? this.streak,
       streakLeft: streakLeft ?? this.streakLeft,
       checkedDays: checkedDays ?? this.checkedDays,
+      openDays: openDays ?? this.openDays,
+      scheduledAt: scheduledAt ?? this.scheduledAt,
     );
   }
 
@@ -38,5 +48,7 @@ class HabitDetailState extends Equatable {
         streak,
         streakLeft,
         checkedDays,
+        openDays,
+        scheduledAt,
       ];
 }

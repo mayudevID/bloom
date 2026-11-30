@@ -4,6 +4,7 @@ import '../../../pomodoro/domain/pomodoros_repository.dart';
 import '../../../todolist/domain/todos_history_repository.dart';
 import '../../../todolist/domain/todos_repository.dart';
 import 'package:equatable/equatable.dart';
+import '../../../../core/utils/notifications.dart';
 
 import '../../../authentication/data/repositories/auth_repository.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
@@ -52,6 +53,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       await _localUserDataRepository.deleteUserData();
       await _pomodorosRepository.clearCompleted();
       await _habitsRepository.clearCompleted();
+      await reconcileHabitNotifications();
       await _todosRepository.clearCompleted();
       await _todosHistoryRepository.clearCompleted();
       await _saveBackupRepository.deleteUpdateDate();

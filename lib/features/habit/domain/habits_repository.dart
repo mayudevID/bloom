@@ -6,6 +6,15 @@ class HabitsRepository {
     required HabitsApi habitsApi,
   }) : _habitsApi = habitsApi;
 
+  static Future<void> _mutationQueue = Future<void>.value();
+
+  static Future<T> runSerializedMutation<T>(Future<T> Function() mutation) {
+    final result = _mutationQueue.then((_) => mutation());
+    _mutationQueue =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
   final HabitsApi _habitsApi;
 
   Stream<List<HabitModel>> getHabits() => _habitsApi.getHabits();

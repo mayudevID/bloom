@@ -3,6 +3,7 @@
 import '../../../../core/routes/route_name.dart';
 import '../../data/models/habit_model.dart';
 import '../../domain/habits_repository.dart';
+import '../../../authentication/data/repositories/local_auth_repository.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -20,6 +21,7 @@ class HabitTrackerPage extends StatelessWidget {
     return BlocProvider(
       create: (context) => HabitsOverviewBloc(
         habitsRepository: context.read<HabitsRepository>(),
+        localUserDataRepository: context.read<LocalUserDataRepository>(),
       )..add(
           const HabitsOverviewSubscriptionRequested(),
         ),

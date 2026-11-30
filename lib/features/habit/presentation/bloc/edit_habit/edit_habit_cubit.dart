@@ -1,13 +1,14 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 
 import '../../../../../core/utils/constant.dart';
 import '../../../../../core/utils/notifications.dart';
-import '../../../../authentication/data/models/user_data.dart';
 import '../../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../../data/models/habit_model.dart';
 import '../../../domain/habits_repository.dart';
+import '../../../domain/habit_schedule_engine.dart';
+import '../../../domain/habit_occurrence.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 part 'edit_habit_state.dart';
 
@@ -16,14 +17,19 @@ class EditHabitCubit extends Cubit<EditHabitState> {
     required HabitsRepository habitsRepository,
     required LocalUserDataRepository localUserDataRepository,
     required HabitModel habitModel,
+    HabitScheduleEngine scheduleEngine = const HabitScheduleEngine(),
   })  : _habitsRepository = habitsRepository,
         _localUserDataRepository = localUserDataRepository,
         _habitModel = habitModel,
+        _scheduleEngine = scheduleEngine,
         super(EditHabitState.initial(habitModel));
 
   final HabitsRepository _habitsRepository;
   final LocalUserDataRepository _localUserDataRepository;
   final HabitModel _habitModel;
+  final HabitScheduleEngine _scheduleEngine;
+  bool _saving = false;
+  bool _saved = false;
 
   void iconChanged(int value) {
     final String iconTarget = iconLocation[value];
@@ -80,7 +86,12 @@ class EditHabitCubit extends Cubit<EditHabitState> {
     emit(state.copyWith(openDays: value));
   }
 
-  void saveHabit() async {
+  Future<bool?> saveHabit() =>
+      HabitsRepository.runSerializedMutation(_saveHabit);
+
+  Future<bool?> _saveHabit() async {
+    if (_saving || _saved) return null;
+    _saving = true;
     emit(state.copyWith(editHabitStatus: EditHabitStatus.load));
     try {
       final Map<int, bool> dayMap = [
@@ -104,17 +115,67 @@ class EditHabitCubit extends Cubit<EditHabitState> {
         }
       });
 
-      if (kDebugMode) {
-        print(dayListOn);
+      if (dayListOn.isEmpty) {
+        throw ArgumentError('Select at least one weekday.');
+      }
+      if (state.durationDays < 1 || state.durationDays > 100) {
+        throw ArgumentError('Duration must be between 1 and 100 occurrences.');
       }
 
-      List<bool> addMoreDays(List<bool> old) {
-        final temp = old.toList();
-        final addNew =
-            List.filled(state.durationDays - _habitModel.durationDays, false);
-        temp.addAll(addNew);
-        return temp;
+      final now = _scheduleEngine.now;
+      final existingOccurrences = _habitModel.occurrences
+          .map((record) => HabitOccurrence.fromJson(record))
+          .toList()
+        ..sort((a, b) => a.dayNumber.compareTo(b.dayNumber));
+      final preserved = existingOccurrences
+          .where((occurrence) => !occurrence.scheduledAt.isAfter(now))
+          .toList();
+      final legacyProgress = _habitModel.scheduleVersion < 1
+          ? [
+              _habitModel.checkedDays.where((value) => value).length,
+              _habitModel.openDays.where((value) => value).length,
+            ].reduce((a, b) => a > b ? a : b)
+          : 0;
+      final preservedCount =
+          legacyProgress > preserved.length ? legacyProgress : preserved.length;
+      if (state.durationDays < preservedCount) {
+        throw ArgumentError(
+          'Duration cannot be less than unlocked occurrences.',
+        );
       }
+      final configChanged = !_sameWeekdays(_habitModel.dayList, dayListOn) ||
+          _habitModel.timeOfDay.hour != state.timeOfDay.hour ||
+          _habitModel.timeOfDay.minute != state.timeOfDay.minute;
+      var future = existingOccurrences
+          .where((occurrence) => occurrence.scheduledAt.isAfter(now))
+          .toList();
+      if (_habitModel.scheduleVersion < 1 || configChanged) {
+        future = _generateFuture(
+          now: now,
+          count: state.durationDays - preservedCount,
+          firstDayNumber: preservedCount + 1,
+          weekdays: dayListOn,
+          hour: state.timeOfDay.hour,
+          minute: state.timeOfDay.minute,
+        );
+      } else {
+        final wanted = state.durationDays - preservedCount;
+        if (future.length > wanted) future = future.take(wanted).toList();
+        if (future.length < wanted) {
+          final additional = _generateFuture(
+            now: future.isEmpty
+                ? now
+                : future.last.scheduledAt.add(const Duration(minutes: 1)),
+            count: wanted - future.length,
+            firstDayNumber: preservedCount + future.length + 1,
+            weekdays: dayListOn,
+            hour: state.timeOfDay.hour,
+            minute: state.timeOfDay.minute,
+          );
+          future.addAll(additional);
+        }
+      }
+      final reconciledOccurrences = [...preserved, ...future];
 
       final HabitModel newHabitModel = HabitModel(
         habitId: _habitModel.habitId,
@@ -128,50 +189,43 @@ class EditHabitCubit extends Cubit<EditHabitState> {
         streakLeft: state.durationDays -
             state.checkedDays.where((element) => element == true).length,
         dayList: dayListOn,
-        checkedDays: (_habitModel.durationDays < state.durationDays)
-            ? addMoreDays(state.checkedDays)
-            : state.checkedDays.take(state.durationDays).toList(),
-        openDays: (_habitModel.durationDays < state.durationDays)
-            ? addMoreDays(state.openDays)
-            : state.openDays.take(state.durationDays).toList(),
+        checkedDays: _fitProgress(state.checkedDays, state.durationDays),
+        openDays: _fitProgress(state.openDays, state.durationDays),
+        occurrences: reconciledOccurrences
+            .map((occurrence) => occurrence.toJson())
+            .toList(),
+        scheduleVersion: 1,
+        legacyMissed: _habitModel.legacyMissed,
       );
-
-      if (listEquals(_habitModel.dayList, newHabitModel.dayList) == false ||
-          _habitModel.timeOfDay != newHabitModel.timeOfDay) {
-        for (var i = 0; i < _habitModel.dayList.length; i++) {
-          await cancelHabitNotification(
-            _habitModel.habitId,
-            _habitModel.dayList[i],
-          );
-        }
-        for (var i = 0; i < newHabitModel.dayList.length; i++) {
-          await createHabitNotification(
-            newHabitModel,
-            newHabitModel.dayList[i],
-          );
-        }
-      }
 
       await _habitsRepository.saveHabit(newHabitModel);
+      var remindersScheduled = true;
+      try {
+        await reconcileHabitNotifications();
+      } on Object {
+        remindersScheduled = false;
+      }
 
-      final oldUserData = _localUserDataRepository.getUserDataDirect();
-      final newUserData = UserData(
-        userId: oldUserData.userId,
-        email: oldUserData.email,
-        name: oldUserData.name,
-        habitStreak: oldUserData.habitStreak,
-        taskCompleted: oldUserData.taskCompleted,
-        totalFocus: oldUserData.totalFocus,
-        missed: oldUserData.missed,
-        completed: oldUserData.completed,
-        streakLeft: (_habitModel.durationDays < state.durationDays)
-            ? oldUserData.streakLeft +
-                (state.durationDays - _habitModel.durationDays)
-            : oldUserData.streakLeft -
-                (_habitModel.durationDays - state.durationDays),
+      await _localUserDataRepository.updateUserData(
+        (current) => current.copyWith(
+          habitStreak:
+              (current.habitStreak + newHabitModel.streak - _habitModel.streak)
+                  .clamp(0, 1 << 31)
+                  .toInt(),
+          completed:
+              (current.completed + newHabitModel.streak - _habitModel.streak)
+                  .clamp(0, 1 << 31)
+                  .toInt(),
+          missed: (current.missed + newHabitModel.missed - _habitModel.missed)
+              .clamp(0, 1 << 31)
+              .toInt(),
+          streakLeft: (current.streakLeft +
+                  newHabitModel.streakLeft -
+                  _habitModel.streakLeft)
+              .clamp(0, 1 << 31)
+              .toInt(),
+        ),
       );
-
-      await _localUserDataRepository.saveUserData(newUserData);
 
       final getNewData = await _habitsRepository.getHabits().first;
       final newDataRecentIndex = getNewData
@@ -181,12 +235,63 @@ class EditHabitCubit extends Cubit<EditHabitState> {
         state.copyWith(
           editHabitStatus: EditHabitStatus.saved,
           newHabitModel: getNewData[newDataRecentIndex],
+          notificationSchedulingFailed: !remindersScheduled,
         ),
       );
-    } on Exception {
+      _saved = true;
+      return remindersScheduled;
+    } on Object {
       emit(state.copyWith(editHabitStatus: EditHabitStatus.error));
-      // print(e);
-      throw Exception();
+      rethrow;
+    } finally {
+      _saving = false;
     }
+  }
+
+  List<bool> _fitProgress(List<bool> values, int length) => [
+        ...values.take(length),
+        ...List<bool>.filled(
+          length > values.length ? length - values.length : 0,
+          false,
+        ),
+      ];
+
+  bool _sameWeekdays(List<int> a, List<int> b) {
+    final first = a.toSet().toList()..sort();
+    final second = b.toSet().toList()..sort();
+    if (first.length != second.length) return false;
+    for (var i = 0; i < first.length; i++) {
+      if (first[i] != second[i]) return false;
+    }
+    return true;
+  }
+
+  List<HabitOccurrence> _generateFuture({
+    required DateTime now,
+    required int count,
+    required int firstDayNumber,
+    required List<int> weekdays,
+    required int hour,
+    required int minute,
+  }) {
+    if (count == 0) return const [];
+    return _scheduleEngine
+        .generate(
+          habitId: _habitModel.habitId,
+          startReference: now,
+          duration: count,
+          weekdays: weekdays,
+          hour: hour,
+          minute: minute,
+          location: tz.local,
+        )
+        .map(
+          (occurrence) => HabitOccurrence(
+            id: '${_habitModel.habitId}:${firstDayNumber + occurrence.dayNumber - 1}',
+            dayNumber: firstDayNumber + occurrence.dayNumber - 1,
+            scheduledAt: occurrence.scheduledAt,
+          ),
+        )
+        .toList();
   }
 }

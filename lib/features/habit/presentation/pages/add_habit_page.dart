@@ -230,7 +230,7 @@ class AddHabitsPageContent extends StatelessWidget {
                       child: BlocBuilder<AddHabitCubit, AddHabitState>(
                         builder: (context, state) {
                           return Text(
-                            "${state.durationDays} day(s)",
+                            "${state.durationDays} occurrence(s)",
                             style: interBold12.copyWith(
                               fontWeight: FontWeight.w400,
                             ),
@@ -363,12 +363,27 @@ class AddHabitsPageContent extends StatelessWidget {
                     ),
                   );
                 } else {
-                  context.read<AddHabitCubit>().saveHabit();
+                  final messenger = ScaffoldMessenger.of(context);
+                  bool? remindersScheduled;
+                  try {
+                    remindersScheduled =
+                        await context.read<AddHabitCubit>().saveHabit();
+                  } on Object catch (error) {
+                    if (context.mounted) {
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(error.toString())),
+                      );
+                    }
+                    return;
+                  }
+                  if (!context.mounted) return;
                   Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
+                  messenger.showSnackBar(
+                    SnackBar(
                       content: Text(
-                        "Habit Added",
+                        remindersScheduled == false
+                            ? "Habit saved; reminders will retry when Bloom opens again"
+                            : "Habit Added",
                       ),
                     ),
                   );

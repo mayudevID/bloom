@@ -56,12 +56,8 @@ class MainCubit extends Cubit<MainState> {
     }
 
     if (habitsData != null) {
-      for (final habitModel in habitsData) {
-        for (var i = 0; i < habitModel.dayList.length; i++) {
-          createHabitNotification(habitModel, habitModel.dayList[i]);
-        }
-      }
-      _habitsRepository.saveFromBackup(habitsData);
+      await _habitsRepository.saveFromBackup(habitsData);
+      await reconcileHabitNotifications();
     }
 
     emit(const MainState(status: LoadStatus.finish));

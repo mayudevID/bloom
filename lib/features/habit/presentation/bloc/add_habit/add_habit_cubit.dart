@@ -5,10 +5,11 @@ import 'package:flutter/foundation.dart';
 import '../../../../../core/utils/constant.dart';
 import '../../../../../core/utils/function.dart';
 import '../../../../../core/utils/notifications.dart';
-import '../../../../authentication/data/models/user_data.dart';
 import '../../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../../data/models/habit_model.dart';
 import '../../../domain/habits_repository.dart';
+import '../../../domain/habit_schedule_engine.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 part 'add_habit_state.dart';
 
@@ -16,12 +17,17 @@ class AddHabitCubit extends Cubit<AddHabitState> {
   AddHabitCubit({
     required HabitsRepository habitsRepository,
     required LocalUserDataRepository localUserDataRepository,
+    HabitScheduleEngine scheduleEngine = const HabitScheduleEngine(),
   })  : _habitsRepository = habitsRepository,
         _localUserDataRepository = localUserDataRepository,
+        _scheduleEngine = scheduleEngine,
         super(AddHabitState.initial());
 
   final HabitsRepository _habitsRepository;
   final LocalUserDataRepository _localUserDataRepository;
+  bool _saving = false;
+  bool _saved = false;
+  final HabitScheduleEngine _scheduleEngine;
 
   void iconChanged(int value) {
     final String iconTarget = iconLocation[value];
@@ -78,7 +84,12 @@ class AddHabitCubit extends Cubit<AddHabitState> {
     emit(state.copyWith(openDays: value));
   }
 
-  void saveHabit() async {
+  Future<bool?> saveHabit() =>
+      HabitsRepository.runSerializedMutation(_saveHabit);
+
+  Future<bool?> _saveHabit() async {
+    if (_saving || _saved) return null;
+    _saving = true;
     try {
       final Map<int, bool> dayMap = [
         state.sunday,
@@ -101,12 +112,30 @@ class AddHabitCubit extends Cubit<AddHabitState> {
         }
       });
 
-      if (kDebugMode) {
-        print(dayListOn);
+      if (dayListOn.isEmpty) {
+        throw ArgumentError('Select at least one weekday.');
+      }
+      if (state.durationDays < 1 || state.durationDays > 100) {
+        throw ArgumentError('Duration must be between 1 and 100 occurrences.');
       }
 
+      var habitId = getRandomId();
+      final existingHabits = await _habitsRepository.getHabits().first;
+      while (existingHabits.any((habit) => habit.habitId == habitId)) {
+        habitId = (habitId + 1) % 100000000;
+      }
+      final occurrences = _scheduleEngine.generate(
+        habitId: habitId,
+        startReference: _scheduleEngine.now,
+        duration: state.durationDays,
+        weekdays: dayListOn,
+        hour: state.timeOfDay.hour,
+        minute: state.timeOfDay.minute,
+        location: tz.local,
+      );
+
       final HabitModel habitModel = HabitModel(
-        habitId: getRandomId(),
+        habitId: habitId,
         iconImg: state.iconImg,
         title: state.title,
         goals: state.goals,
@@ -118,30 +147,32 @@ class AddHabitCubit extends Cubit<AddHabitState> {
         dayList: dayListOn,
         checkedDays: List.filled(state.durationDays, false),
         openDays: List.filled(state.durationDays, false),
+        occurrences:
+            occurrences.map((occurrence) => occurrence.toJson()).toList(),
+        scheduleVersion: 1,
       );
-
-      for (var i = 0; i < habitModel.dayList.length; i++) {
-        createHabitNotification(habitModel, habitModel.dayList[i]);
+      await _habitsRepository.saveHabit(habitModel);
+      var remindersScheduled = true;
+      try {
+        await reconcileHabitNotifications();
+      } on Object catch (error) {
+        remindersScheduled = false;
+        if (kDebugMode) {
+          debugPrint('Habit saved; reminder scheduling failed: $error');
+        }
       }
 
-      await _habitsRepository.saveHabit(habitModel);
-
-      final oldUserData = _localUserDataRepository.getUserDataDirect();
-      final newUserData = UserData(
-        userId: oldUserData.userId,
-        email: oldUserData.email,
-        name: oldUserData.name,
-        habitStreak: oldUserData.habitStreak,
-        taskCompleted: oldUserData.taskCompleted,
-        totalFocus: oldUserData.totalFocus,
-        missed: oldUserData.missed,
-        completed: oldUserData.completed,
-        streakLeft: oldUserData.streakLeft + state.durationDays,
+      await _localUserDataRepository.updateUserData(
+        (current) => current.copyWith(
+          streakLeft: current.streakLeft + state.durationDays,
+        ),
       );
-
-      await _localUserDataRepository.saveUserData(newUserData);
+      _saved = true;
+      return remindersScheduled;
     } catch (e) {
-      throw Exception();
+      rethrow;
+    } finally {
+      _saving = false;
     }
   }
 }

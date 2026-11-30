@@ -19,7 +19,7 @@ Dialog getDurationDays(BuildContext context, HabitPageType type) {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text("Duration (days)", style: buttonSmall),
+          Text("Duration (occurrences)", style: buttonSmall),
           const SizedBox(height: 5),
           SizedBox(
             width: 250,
@@ -76,9 +76,10 @@ Dialog getDurationDays(BuildContext context, HabitPageType type) {
                           ),
                           axis: Axis.horizontal,
                           minValue: state.openDays
-                                  .where((item) => item == true)
-                                  .length +
-                              1,
+                              .where((item) => item == true)
+                              .length
+                              .clamp(1, 100)
+                              .toInt(),
                           maxValue: 100,
                           value: state.durationDays,
                           onChanged: (value) {

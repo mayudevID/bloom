@@ -35,6 +35,7 @@ class HomePage extends StatelessWidget {
         BlocProvider(
           create: (context) => HabitsOverviewBloc(
             habitsRepository: context.read<HabitsRepository>(),
+            localUserDataRepository: context.read<LocalUserDataRepository>(),
           )..add(
               const HabitsOverviewSubscriptionRequested(),
             ),

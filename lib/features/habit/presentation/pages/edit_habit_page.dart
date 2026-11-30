@@ -82,6 +82,7 @@ class EditHabitsPageContent extends StatelessWidget {
       body: BlocListener<EditHabitCubit, EditHabitState>(
         listener: (context, state) {
           if (state.editHabitStatus == EditHabitStatus.saved) {
+            final messenger = ScaffoldMessenger.of(context);
             Navigator.of(context)
               ..pop()
               ..pop(false)
@@ -89,6 +90,15 @@ class EditHabitsPageContent extends StatelessWidget {
                 RouteName.HABITDETAIL,
                 arguments: state.newHabitModel,
               );
+            if (state.notificationSchedulingFailed) {
+              messenger.showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Habit saved; reminders will retry when Bloom opens again',
+                  ),
+                ),
+              );
+            }
           }
         },
         child: Container(
@@ -253,7 +263,7 @@ class EditHabitsPageContent extends StatelessWidget {
                         child: BlocBuilder<EditHabitCubit, EditHabitState>(
                           builder: (context, state) {
                             return Text(
-                              "${state.durationDays} day(s)",
+                              "${state.durationDays} occurrence(s)",
                               style: interBold12.copyWith(
                                 fontWeight: FontWeight.w400,
                               ),
@@ -386,14 +396,15 @@ class EditHabitsPageContent extends StatelessWidget {
                       ),
                     );
                   } else {
-                    context.read<EditHabitCubit>().saveHabit();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          "Habit Updated",
-                        ),
-                      ),
-                    );
+                    try {
+                      await context.read<EditHabitCubit>().saveHabit();
+                    } on Object catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(error.toString())),
+                        );
+                      }
+                    }
                   }
                 },
                 child: Container(

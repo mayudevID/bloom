@@ -1,9 +1,11 @@
 import '../../../../core/routes/route_name.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../data/models/habit_model.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/utils/notifications.dart';
 import '../../../../core/utils/function.dart';
 import '../../../../core/utils/theme.dart';
 import '../../domain/habits_repository.dart';
@@ -30,7 +32,7 @@ class HabitsDetailPage extends StatelessWidget {
   }
 }
 
-class HabitsDetailPageContent extends StatelessWidget {
+class HabitsDetailPageContent extends StatefulWidget {
   const HabitsDetailPageContent({
     Key? key,
     required this.initHabitModel,
@@ -38,7 +40,76 @@ class HabitsDetailPageContent extends StatelessWidget {
   final HabitModel initHabitModel;
 
   @override
+  State<HabitsDetailPageContent> createState() =>
+      _HabitsDetailPageContentState();
+}
+
+class _HabitsDetailPageContentState extends State<HabitsDetailPageContent>
+    with WidgetsBindingObserver {
+  Timer? _refreshTimer;
+  StreamSubscription<HabitDetailState>? _stateSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshTimer = null;
+      context.read<HabitDetailBloc>().add(const HabitRefreshRequested());
+      _watchState();
+    });
+  }
+
+  void _watchState() {
+    _stateSubscription ??= context
+        .read<HabitDetailBloc>()
+        .stream
+        .listen((_) => _scheduleDeadline());
+    _scheduleDeadline();
+  }
+
+  void _scheduleDeadline() {
+    _refreshTimer?.cancel();
+    final state = context.read<HabitDetailBloc>().state;
+    final now = DateTime.now();
+    DateTime? next;
+    for (final date in state.scheduledAt) {
+      if (date != null &&
+          date.isAfter(now) &&
+          (next == null || date.isBefore(next))) {
+        next = date;
+      }
+    }
+    if (next == null) return;
+    _refreshTimer = Timer(next.difference(now), () {
+      if (!mounted) return;
+      context.read<HabitDetailBloc>().add(const HabitRefreshRequested());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      context.read<HabitDetailBloc>().add(const HabitRefreshRequested());
+      processDueHabitNotifications();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _stateSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final currentHabit = context.select(
+      (HabitDetailBloc bloc) =>
+          bloc.state.initialHabit ?? widget.initHabitModel,
+    );
     final missedCurrent = context.select(
       (HabitDetailBloc bloc) => bloc.state.missed,
     );
@@ -68,20 +139,22 @@ class HabitsDetailPageContent extends StatelessWidget {
                 const Spacer(),
                 GestureDetector(
                   onTap: () {
-                    final goals = (initHabitModel.goals == "")
+                    final goals = (currentHabit.goals == "")
                         ? "No goals"
-                        : initHabitModel.goals;
-                    final openDaysVal = initHabitModel.openDays
+                        : currentHabit.goals;
+                    final openDaysVal = currentHabit.openDays
                         .where((item) => item == true)
                         .length;
-                    final total = (streakCurrent / openDaysVal) * 100;
+                    final total = openDaysVal == 0
+                        ? 0.0
+                        : (streakCurrent / openDaysVal) * 100;
                     SharePlus.instance.share(
                       ShareParams(
                         text: '''
-                      Habit: ${initHabitModel.title}
+                      Habit: ${currentHabit.title}
                       Goals: $goals
 
-                      $openDaysVal of ${initHabitModel.durationDays}
+                      $openDaysVal of ${currentHabit.durationDays}
                       Missed: $missedCurrent of $openDaysVal
                       Streak: $streakCurrent of $openDaysVal ($total%)
                       Streak Left: $streakLeftCurrent
@@ -119,7 +192,7 @@ class HabitsDetailPageContent extends StatelessWidget {
                   ),
                   // Done
                   child: Image.asset(
-                    initHabitModel.iconImg,
+                    currentHabit.iconImg,
                     width: 32,
                     scale: 3,
                   ),
@@ -129,10 +202,10 @@ class HabitsDetailPageContent extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(initHabitModel.title, style: buttonLarge),
+                      Text(currentHabit.title, style: buttonLarge),
                       Text(
                         todToString(
-                          TimeOfDay.fromDateTime(initHabitModel.timeOfDay),
+                          TimeOfDay.fromDateTime(currentHabit.timeOfDay),
                         ),
                         style: textForm,
                       ),
@@ -144,7 +217,7 @@ class HabitsDetailPageContent extends StatelessWidget {
                     final int count =
                         state.checkedDays.where((item) => item == true).length;
                     return Text(
-                      "$count/${initHabitModel.durationDays}",
+                      "$count/${currentHabit.durationDays}",
                       style: textForm,
                     );
                   },
@@ -254,11 +327,11 @@ class HabitsDetailPageContent extends StatelessWidget {
                 context: context,
                 removeTop: true,
                 child: ListView.builder(
-                  itemCount: initHabitModel.durationDays,
+                  itemCount: currentHabit.durationDays,
                   itemBuilder: (context, idx) {
                     return DayStreakWidget(
                       dayIndex: idx,
-                      initHabitModel: initHabitModel,
+                      initHabitModel: currentHabit,
                     );
                   },
                 ),
@@ -266,11 +339,16 @@ class HabitsDetailPageContent extends StatelessWidget {
             ),
             const SizedBox(height: 56),
             GestureDetector(
-              onTap: () {
-                Navigator.of(context).pushNamed(
+              onTap: () async {
+                await Navigator.of(context).pushNamed(
                   RouteName.EDITHABIT,
-                  arguments: initHabitModel,
+                  arguments: currentHabit,
                 );
+                if (context.mounted) {
+                  context
+                      .read<HabitDetailBloc>()
+                      .add(const HabitRefreshRequested());
+                }
               },
               child: Container(
                 width: 202,

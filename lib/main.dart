@@ -26,6 +26,7 @@ import 'core/utils/observer.dart';
 import 'core/utils/theme.dart';
 import 'features/habit/data/repositories/local_storage_habits_api.dart';
 import 'features/habit/domain/habits_repository.dart';
+import 'features/habit/domain/habit_progress_reconciler.dart';
 import 'features/pomodoro/data/repositories/local_storage_pomodoros_api.dart';
 import 'features/pomodoro/domain/pomodoros_repository.dart';
 import 'features/pomodoro/domain/pomodoro_runtime.dart';
@@ -115,7 +116,6 @@ Future<void> main() async {
   await initializeNotificationService(
     sharedPreferences: sharedPreferences,
     habitsRepository: habitsRepository,
-    localUserDataRepository: localUserDataRepository,
     // The integration-test define changes this compile-time expression; the
     // analyzer otherwise sees the default production value here.
     // ignore: avoid_redundant_argument_values
@@ -263,6 +263,7 @@ class _BloomAppViewState extends State<BloomAppView>
     context.read<PomodoroWakelockCoordinator>().start();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await processInitialNotificationIfAny();
+      await _reconcileHabitProgress();
       await processDueHabitNotifications();
     });
   }
@@ -280,12 +281,20 @@ class _BloomAppViewState extends State<BloomAppView>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _reconcileHabitProgress();
       processDueHabitNotifications();
     }
     context
         .read<PomodoroWakelockCoordinator>()
         .reconcile()
         .catchError((Object _) {});
+  }
+
+  Future<void> _reconcileHabitProgress() async {
+    await HabitProgressReconciler(
+      habitsRepository: context.read<HabitsRepository>(),
+      localUserDataRepository: context.read<LocalUserDataRepository>(),
+    ).reconcile();
   }
 
   @override

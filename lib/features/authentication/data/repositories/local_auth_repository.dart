@@ -65,6 +65,32 @@ class LocalUserDataRepository {
     });
   }
 
+  /// Applies a profile change to the latest persisted value while holding the
+  /// same mutation queue used by Pomodoro credits and ordinary profile saves.
+  Future<UserData> updateUserData(UserData Function(UserData current) update) {
+    return _serialize(() async {
+      await _sharedPreferences.reload();
+      final raw = _sharedPreferences.getString(kUserDataKey);
+      if (raw == null) return UserData.empty;
+      final current = UserData.fromJson(json.decode(raw));
+      final updated = update(current);
+      if (updated.userId != current.userId) {
+        throw ArgumentError(
+          'A profile update cannot change the user identity.',
+        );
+      }
+      final serialized = updated.toJson();
+      final previous = Map<String, dynamic>.from(json.decode(raw) as Map);
+      if (previous['creditedPomodoroRuns'] != null) {
+        serialized['creditedPomodoroRuns'] = previous['creditedPomodoroRuns'];
+      }
+      if (json.encode(previous) == json.encode(serialized)) return current;
+      await _sharedPreferences.setString(kUserDataKey, json.encode(serialized));
+      _userStreamController.add(UserData.fromJson(serialized));
+      return UserData.fromJson(serialized);
+    });
+  }
+
   /// Atomically records a completed Pomodoro credit with the updated balance
   /// in the same preferences value, so callback retries cannot double-credit.
   Future<bool> creditPomodoroOnce({
