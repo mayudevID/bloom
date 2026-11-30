@@ -14,6 +14,8 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 
+internal object PomodoroRuntimeMutationLock
+
 class PomodoroForegroundService : Service() {
     companion object {
         const val ACTION_UPDATE = "bloom.pomodoro.UPDATE"
@@ -45,28 +47,42 @@ class PomodoroForegroundService : Service() {
             )
             val deadline = runtime.optLong("sessionDeadlineMs", 0L)
             val elapsedDeadline = SystemClock.elapsedRealtime() + (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
-            if (Build.VERSION.SDK_INT >= 31 && alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
-            } else if (Build.VERSION.SDK_INT >= 23) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
-            } else {
-                alarmManager.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+            val delivery = PomodoroRuntimePolicy.alarmDelivery(
+                Build.VERSION.SDK_INT,
+                Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms(),
+            )
+            try {
+                when (delivery) {
+                    PomodoroAlarmDelivery.EXACT_ALLOW_IDLE ->
+                        alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+                    PomodoroAlarmDelivery.INEXACT_ALLOW_IDLE ->
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+                    PomodoroAlarmDelivery.EXACT ->
+                        alarmManager.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+                }
+            } catch (_: SecurityException) {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+                } else {
+                    alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsedDeadline, pending)
+                }
             }
         }
 
         internal fun isValid(runtime: JSONObject): Boolean {
-            val duration = runtime.optInt("durationMinutes", -1)
-            val total = runtime.optInt("totalSessions", -1)
-            val index = runtime.optInt("sessionIndex", -1)
-            val completed = runtime.optInt("completedSessions", -1)
-            val status = runtime.optString("status")
-            return runtime.optInt("schemaVersion", -1) == 1 &&
-                runtime.optString("runId").isNotEmpty() &&
-                duration in 5..45 && total in 1..5 && index in 1..total &&
-                completed in 0..total && runtime.optLong("remainingMs", -1) in 0..(duration * 60_000L) &&
-                runtime.optInt("generation", -1) >= 0 &&
-                status in setOf("running", "paused", "awaitingNextSession", "completed", "cancelled") &&
-                (status != "running" || (runtime.optLong("sessionDeadlineMs", -1) > 0 && runtime.optLong("sessionStartedAtMs", -1) > 0))
+            return PomodoroRuntimePolicy.isValidRuntime(
+                schemaVersion = runtime.optInt("schemaVersion", -1),
+                runId = runtime.optString("runId"),
+                duration = runtime.optInt("durationMinutes", -1),
+                total = runtime.optInt("totalSessions", -1),
+                index = runtime.optInt("sessionIndex", -1),
+                completed = runtime.optInt("completedSessions", -1),
+                remaining = runtime.optLong("remainingMs", -1),
+                generation = runtime.optInt("generation", -1),
+                status = runtime.optString("status"),
+                deadline = runtime.optLong("sessionDeadlineMs", -1),
+                startedAt = runtime.optLong("sessionStartedAtMs", -1),
+            )
         }
 
         internal fun cancelAlarm(context: android.content.Context, runtime: JSONObject) {
@@ -95,8 +111,18 @@ class PomodoroForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_UPDATE) {
             val json = intent.getStringExtra(EXTRA_RUNTIME)
-            if (json != null) getSharedPreferences(PREFS, MODE_PRIVATE)
-                .edit().putString(RUNTIME_KEY, json).apply()
+            if (json != null) synchronized(PomodoroRuntimeMutationLock) {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val incoming = try { JSONObject(json) } catch (_: Exception) { null }
+                val current = try { prefs.getString(RUNTIME_KEY, null)?.let(::JSONObject) } catch (_: Exception) { null }
+                // Updates are accepted only after the caller committed the same
+                // run revision. Delayed service starts cannot restore stale data.
+                if (incoming != null && current != null &&
+                    incoming.optString("runId") == current.optString("runId") &&
+                    incoming.optInt("generation", -1) == current.optInt("generation", -2)) {
+                    prefs.edit().putString(RUNTIME_KEY, json).commit()
+                }
+            }
         }
         val raw = getSharedPreferences(PREFS, MODE_PRIVATE).getString(RUNTIME_KEY, null)
         val runtime = try { if (raw == null) null else JSONObject(raw) } catch (_: Exception) { null }

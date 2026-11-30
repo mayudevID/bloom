@@ -30,6 +30,7 @@ import 'features/pomodoro/data/repositories/local_storage_pomodoros_api.dart';
 import 'features/pomodoro/domain/pomodoros_repository.dart';
 import 'features/pomodoro/domain/pomodoro_runtime.dart';
 import 'features/pomodoro/data/pomodoro_platform.dart';
+import 'features/pomodoro/data/pomodoro_wakelock_coordinator.dart';
 import 'core/config/app_config.dart';
 
 const _isFlavorIntegrationTest =
@@ -73,6 +74,10 @@ Future<void> main() async {
   );
   final localUserDataRepository = LocalUserDataRepository(
     sharedPreferences: sharedPreferences,
+  );
+  final pomodoroWakelockCoordinator = PomodoroWakelockCoordinator(
+    runtimeStore: SharedPreferencesPomodoroRuntimeStore(sharedPreferences),
+    platform: PomodoroPlatform(),
   );
   final habitsRepository = HabitsRepository(
     habitsApi: LocalStorageHabitsApi(
@@ -136,6 +141,7 @@ Future<void> main() async {
       saveBackupRepository: saveBackupRepository,
       loadBackupRepository: loadBackupRepository,
       sharedPreferences: sharedPreferences,
+      pomodoroWakelockCoordinator: pomodoroWakelockCoordinator,
     ),
   );
 }
@@ -175,6 +181,7 @@ class BloomApp extends StatelessWidget {
     required SaveBackupRepository saveBackupRepository,
     required LoadBackupRepository loadBackupRepository,
     required SharedPreferences sharedPreferences,
+    required PomodoroWakelockCoordinator pomodoroWakelockCoordinator,
   })  : _authRepository = authRepository,
         _habitsRepository = habitsRepository,
         _todosRepository = todosRepository,
@@ -184,6 +191,7 @@ class BloomApp extends StatelessWidget {
         _saveBackupRepository = saveBackupRepository,
         _loadBackupRepository = loadBackupRepository,
         _sharedPreferences = sharedPreferences,
+        _pomodoroWakelockCoordinator = pomodoroWakelockCoordinator,
         super(key: key);
   final AuthRepository _authRepository;
   final HabitsRepository _habitsRepository;
@@ -194,6 +202,7 @@ class BloomApp extends StatelessWidget {
   final SaveBackupRepository _saveBackupRepository;
   final LoadBackupRepository _loadBackupRepository;
   final SharedPreferences _sharedPreferences;
+  final PomodoroWakelockCoordinator _pomodoroWakelockCoordinator;
 
   @override
   Widget build(BuildContext context) {
@@ -201,6 +210,9 @@ class BloomApp extends StatelessWidget {
       providers: [
         RepositoryProvider<SharedPreferences>(
           create: (_) => _sharedPreferences,
+        ),
+        RepositoryProvider<PomodoroWakelockCoordinator>.value(
+          value: _pomodoroWakelockCoordinator,
         ),
         RepositoryProvider<AuthRepository>(
           create: (_) => _authRepository,
@@ -248,6 +260,7 @@ class _BloomAppViewState extends State<BloomAppView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    context.read<PomodoroWakelockCoordinator>().start();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await processInitialNotificationIfAny();
       await processDueHabitNotifications();
@@ -257,6 +270,10 @@ class _BloomAppViewState extends State<BloomAppView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    context
+        .read<PomodoroWakelockCoordinator>()
+        .dispose()
+        .catchError((Object _) {});
     super.dispose();
   }
 
@@ -265,6 +282,10 @@ class _BloomAppViewState extends State<BloomAppView>
     if (state == AppLifecycleState.resumed) {
       processDueHabitNotifications();
     }
+    context
+        .read<PomodoroWakelockCoordinator>()
+        .reconcile()
+        .catchError((Object _) {});
   }
 
   @override
@@ -294,6 +315,7 @@ class _BloomAppViewState extends State<BloomAppView>
   }
 
   Future<void> _cancelPomodoroOnLogout(BuildContext context) async {
+    final wakelockCoordinator = context.read<PomodoroWakelockCoordinator>();
     final preferences = context.read<SharedPreferences>();
     final store = SharedPreferencesPomodoroRuntimeStore(preferences);
     final runtime = await store.load();
@@ -302,5 +324,6 @@ class _BloomAppViewState extends State<BloomAppView>
     await PomodoroPlatform().stop();
     await PomodoroPlatform().setScreenAwake(false);
     await store.clear();
+    await wakelockCoordinator.reconcile();
   }
 }

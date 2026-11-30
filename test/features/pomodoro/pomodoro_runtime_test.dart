@@ -2,15 +2,38 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bloom/features/authentication/data/repositories/local_auth_repository.dart';
+import 'package:bloom/features/authentication/data/models/user_data.dart';
 import 'package:bloom/features/pomodoro/data/models/pomodoro_model.dart';
 import 'package:bloom/features/pomodoro/data/pomodoro_platform.dart';
+import 'package:bloom/features/pomodoro/data/pomodoro_wakelock_coordinator.dart';
 import 'package:bloom/features/pomodoro/data/repositories/local_storage_pomodoros_api.dart';
 import 'package:bloom/features/pomodoro/domain/pomodoro_runtime.dart';
 import 'package:bloom/features/pomodoro/presentation/bloc/add_pomodoro/add_pomodoro_cubit.dart';
 import 'package:bloom/features/pomodoro/presentation/bloc/timer/ticker.dart';
 import 'package:bloom/features/pomodoro/presentation/bloc/timer/timer_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+PomodoroRuntime _runtime({required PomodoroRuntimeStatus status}) =>
+    PomodoroRuntime(
+      schemaVersion: 1,
+      runId: 'run-wakelock',
+      templateId: 1,
+      userId: 'u1',
+      title: 'Study',
+      durationMinutes: 25,
+      totalSessions: 3,
+      sessionIndex: 1,
+      completedSessions: 0,
+      status: status,
+      sessionStartedAtMs: status == PomodoroRuntimeStatus.running ? 1000 : null,
+      sessionDeadlineMs: status == PomodoroRuntimeStatus.running ? 2000 : null,
+      remainingMs: 1000,
+      generation: 1,
+      completionIds: const [],
+      focusCredited: false,
+    );
 
 class MemoryRuntimeStore extends PomodoroRuntimeStore {
   PomodoroRuntime? value;
@@ -34,10 +57,22 @@ class FakeTicker extends Ticker {
 class FakePlatform extends PomodoroPlatform {
   int starts = 0;
   int stops = 0;
+  final List<bool> wakeRequests = [];
+  Completer<void>? wakeGate;
+  Completer<void>? wakeEntered;
   @override
   Future<void> startOrUpdate(PomodoroRuntime runtime) async => starts++;
   @override
   Future<void> stop() async => stops++;
+  @override
+  Future<void> setScreenAwake(bool awake) async {
+    wakeRequests.add(awake);
+    if (awake && wakeGate != null) {
+      wakeEntered?.complete();
+      await wakeGate!.future;
+      wakeGate = null;
+    }
+  }
 }
 
 void main() {
@@ -116,6 +151,89 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  test('application wakelock follows persisted running and foreground state',
+      () async {
+    final store = MemoryRuntimeStore();
+    final platform = FakePlatform();
+    var lifecycle = AppLifecycleState.resumed;
+    final coordinator = PomodoroWakelockCoordinator(
+      runtimeStore: store,
+      platform: platform,
+      lifecycleState: () => lifecycle,
+    );
+
+    await coordinator.reconcile();
+    expect(platform.wakeRequests, [false]);
+    store.value = _runtime(status: PomodoroRuntimeStatus.running);
+    await coordinator.reconcile();
+    expect(platform.wakeRequests, [false, true]);
+    lifecycle = AppLifecycleState.paused;
+    await coordinator.reconcile();
+    expect(platform.wakeRequests, [false, true, false]);
+    lifecycle = AppLifecycleState.resumed;
+    store.value = _runtime(status: PomodoroRuntimeStatus.paused);
+    await coordinator.reconcile();
+    expect(platform.wakeRequests, [false, true, false]);
+    await coordinator.dispose();
+  });
+
+  test('queued wakelock operations apply the latest persisted state last',
+      () async {
+    final store = MemoryRuntimeStore()
+      ..value = _runtime(status: PomodoroRuntimeStatus.running);
+    final platform = FakePlatform()
+      ..wakeGate = Completer<void>()
+      ..wakeEntered = Completer<void>();
+    final coordinator = PomodoroWakelockCoordinator(
+      runtimeStore: store,
+      platform: platform,
+      lifecycleState: () => AppLifecycleState.resumed,
+    );
+
+    final enable = coordinator.reconcile();
+    await platform.wakeEntered!.future;
+    store.value = _runtime(status: PomodoroRuntimeStatus.cancelled);
+    final disable = coordinator.reconcile();
+    platform.wakeGate!.complete();
+    await Future.wait([enable, disable]);
+    expect(platform.wakeRequests, [true, false]);
+    await coordinator.dispose();
+  });
+
+  test('concurrent focus credit and stale profile save preserve focus data',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      LocalUserDataRepository.kUserDataKey:
+          '{"userId":"u1","email":"u@example.test","name":"Before","habitStreak":0,"taskCompleted":0,"totalFocus":0.0,"missed":0,"completed":0,"streakLeft":0}',
+    });
+    final preferences = await SharedPreferences.getInstance();
+    final repository = LocalUserDataRepository(sharedPreferences: preferences);
+    final credits = await Future.wait([
+      repository.creditPomodoroOnce(runId: 'run-1', userId: 'u1', hours: 1),
+      repository.creditPomodoroOnce(runId: 'run-1', userId: 'u1', hours: 1),
+    ]);
+    expect(credits.where((credited) => credited), hasLength(1));
+
+    final stale = UserData.fromJson(const {
+      'userId': 'u1',
+      'email': 'u@example.test',
+      'name': 'After',
+      'habitStreak': 1,
+      'taskCompleted': 0,
+      'totalFocus': 0.0,
+      'missed': 0,
+      'completed': 0,
+      'streakLeft': 0,
+    });
+    await repository.saveUserData(stale);
+    await preferences.reload();
+    final saved = jsonDecode(
+      preferences.getString(LocalUserDataRepository.kUserDataKey)!,
+    ) as Map<String, dynamic>;
+    expect(saved['totalFocus'], 1.0);
+    expect(saved['creditedPomodoroRuns'], ['run-1']);
   });
 
   test('filters invalid persisted templates', () async {

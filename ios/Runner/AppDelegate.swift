@@ -13,8 +13,11 @@ import Flutter
       channel.setMethodCallHandler { call, result in
         switch call.method {
         case "setScreenAwake":
-          UIApplication.shared.isIdleTimerDisabled = (call.arguments as? Bool) ?? false
-          result(nil)
+          let awake = (call.arguments as? Bool) ?? false
+          DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = awake
+            result(nil)
+          }
         case "startOrUpdate", "stop":
           // iOS delivers the scheduled local notification while suspended;
           // it does not provide Android-style foreground service execution.
@@ -25,5 +28,15 @@ import Flutter
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func applicationWillResignActive(_ application: UIApplication) {
+    UIApplication.shared.isIdleTimerDisabled = false
+    super.applicationWillResignActive(application)
+  }
+
+  override func applicationDidEnterBackground(_ application: UIApplication) {
+    UIApplication.shared.isIdleTimerDisabled = false
+    super.applicationDidEnterBackground(application)
   }
 }

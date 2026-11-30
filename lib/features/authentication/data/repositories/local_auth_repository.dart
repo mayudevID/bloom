@@ -15,6 +15,14 @@ class LocalUserDataRepository {
   final SharedPreferences _sharedPreferences;
 
   static const kUserDataKey = '__userdata_key__';
+  static Future<void> _mutationQueue = Future<void>.value();
+
+  static Future<T> _serialize<T>(Future<T> Function() mutation) {
+    final result = _mutationQueue.then((_) => mutation());
+    _mutationQueue =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
 
   final _userStreamController =
       BehaviorSubject<UserData>.seeded(UserData.empty);
@@ -34,23 +42,27 @@ class LocalUserDataRepository {
       );
 
   Future<void> saveUserData(UserData userData) async {
-    await _sharedPreferences.reload();
-    _userStreamController.add(userData);
-    final serialized = userData.toJson();
-    final previousRaw = _sharedPreferences.getString(kUserDataKey);
-    if (previousRaw != null) {
-      final previous = Map<String, dynamic>.from(
-        json.decode(previousRaw) as Map,
-      );
-      if (previous['userId'] == userData.userId &&
-          previous['creditedPomodoroRuns'] != null) {
-        serialized['creditedPomodoroRuns'] = previous['creditedPomodoroRuns'];
+    await _serialize(() async {
+      await _sharedPreferences.reload();
+      final serialized = userData.toJson();
+      final previousRaw = _sharedPreferences.getString(kUserDataKey);
+      if (previousRaw != null) {
+        final previous = Map<String, dynamic>.from(
+          json.decode(previousRaw) as Map,
+        );
+        if (previous['userId'] == userData.userId) {
+          // A stale profile snapshot must not erase newer focus statistics.
+          serialized['totalFocus'] =
+              previous['totalFocus'] ?? userData.totalFocus;
+          if (previous['creditedPomodoroRuns'] != null) {
+            serialized['creditedPomodoroRuns'] =
+                previous['creditedPomodoroRuns'];
+          }
+        }
       }
-    }
-    await _sharedPreferences.setString(
-      kUserDataKey,
-      json.encode(serialized),
-    );
+      await _sharedPreferences.setString(kUserDataKey, json.encode(serialized));
+      _userStreamController.add(UserData.fromJson(serialized));
+    });
   }
 
   /// Atomically records a completed Pomodoro credit with the updated balance
@@ -60,24 +72,26 @@ class LocalUserDataRepository {
     required String userId,
     required double hours,
   }) async {
-    await _sharedPreferences.reload();
-    final raw = _sharedPreferences.getString(kUserDataKey);
-    if (raw == null) return false;
-    final jsonMap = Map<String, dynamic>.from(json.decode(raw) as Map);
-    final current = UserData.fromJson(jsonMap);
-    if (current.userId != userId) return false;
-    final credited = List<String>.from(
-      jsonMap['creditedPomodoroRuns'] as List? ?? const <String>[],
-    );
-    if (credited.contains(runId)) {
-      _userStreamController.add(current);
-      return false;
-    }
-    jsonMap['totalFocus'] = current.totalFocus + hours;
-    jsonMap['creditedPomodoroRuns'] = [...credited, runId];
-    await _sharedPreferences.setString(kUserDataKey, json.encode(jsonMap));
-    _userStreamController.add(UserData.fromJson(jsonMap));
-    return true;
+    return _serialize(() async {
+      await _sharedPreferences.reload();
+      final raw = _sharedPreferences.getString(kUserDataKey);
+      if (raw == null) return false;
+      final jsonMap = Map<String, dynamic>.from(json.decode(raw) as Map);
+      final current = UserData.fromJson(jsonMap);
+      if (current.userId != userId) return false;
+      final credited = List<String>.from(
+        jsonMap['creditedPomodoroRuns'] as List? ?? const <String>[],
+      );
+      if (credited.contains(runId)) {
+        _userStreamController.add(current);
+        return false;
+      }
+      jsonMap['totalFocus'] = current.totalFocus + hours;
+      jsonMap['creditedPomodoroRuns'] = [...credited, runId];
+      await _sharedPreferences.setString(kUserDataKey, json.encode(jsonMap));
+      _userStreamController.add(UserData.fromJson(jsonMap));
+      return true;
+    });
   }
 
   Future<void> deleteUserData() async {

@@ -51,9 +51,13 @@ class MainActivity: FlutterActivity() {
                         result.success(null)
                     }
                     "setScreenAwake" -> {
-                        val awake = call.arguments as? Boolean ?: false
-                        if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        val requested = call.arguments as? Boolean ?: false
+                        val runtimeRaw = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                            .getString("flutter.__pomodoro_runtime_v1__", null)
+                        val running = try {
+                            runtimeRaw?.let(::JSONObject)?.optString("status") == "running"
+                        } catch (_: Exception) { false }
+                        applyScreenAwake(requested && running)
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -66,5 +70,26 @@ class MainActivity: FlutterActivity() {
         setIntent(intent)
         val templateId = intent.getIntExtra("pomodoro_template_id", -1)
         if (templateId >= 0) pomodoroChannel?.invokeMethod("openRun", templateId)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val raw = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+            .getString("flutter.__pomodoro_runtime_v1__", null)
+        val running = try { raw?.let(::JSONObject)?.optString("status") == "running" }
+        catch (_: Exception) { false }
+        applyScreenAwake(running)
+    }
+
+    override fun onPause() {
+        applyScreenAwake(false)
+        super.onPause()
+    }
+
+    private fun applyScreenAwake(awake: Boolean) {
+        runOnUiThread {
+            if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 }

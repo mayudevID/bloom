@@ -187,36 +187,45 @@ abstract class PomodoroRuntimeStore {
 class SharedPreferencesPomodoroRuntimeStore implements PomodoroRuntimeStore {
   SharedPreferencesPomodoroRuntimeStore(this.preferences);
   static const key = '__pomodoro_runtime_v1__';
+  static Future<void> _mutationQueue = Future<void>.value();
+
+  static Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _mutationQueue.then((_) => operation());
+    _mutationQueue =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
   final SharedPreferences preferences;
 
   @override
-  Future<PomodoroRuntime?> load() async {
-    await preferences.reload();
-    final value = preferences.getString(key);
-    if (value == null) return null;
-    try {
-      final decoded = json.decode(value);
-      if (decoded is! Map) throw const FormatException();
-      final runtime = PomodoroRuntime.fromJson(
-        Map<String, dynamic>.from(decoded),
-      );
-      return runtime.status == PomodoroRuntimeStatus.cancelled ? null : runtime;
-    } on Object {
-      await clear();
-      return null;
-    }
-  }
+  Future<PomodoroRuntime?> load() => _serialize(() async {
+        await preferences.reload();
+        final value = preferences.getString(key);
+        if (value == null) return null;
+        try {
+          final decoded = json.decode(value);
+          if (decoded is! Map) throw const FormatException();
+          final runtime = PomodoroRuntime.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+          return runtime.status == PomodoroRuntimeStatus.cancelled
+              ? null
+              : runtime;
+        } on Object {
+          await preferences.remove(key);
+          return null;
+        }
+      });
 
   @override
-  Future<void> save(PomodoroRuntime runtime) async {
-    runtime.validate();
-    await preferences.setString(key, json.encode(runtime.toJson()));
-  }
+  Future<void> save(PomodoroRuntime runtime) => _serialize(() async {
+        runtime.validate();
+        await preferences.setString(key, json.encode(runtime.toJson()));
+      });
 
   @override
-  Future<void> clear() async {
-    await preferences.remove(key);
-  }
+  Future<void> clear() => _serialize(() => preferences.remove(key));
 }
 
 class PomodoroRuntimeClock {

@@ -39,6 +39,11 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated Pomodoro focus timer with an active session deadline and ongoing notification."/>
         </service>
         <receiver android:name=".PomodoroAlarmReceiver" android:exported="false"/>
+        <receiver android:name=".PomodoroExactAlarmPermissionReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+            </intent-filter>
+        </receiver>
         <receiver android:name=".PomodoroActionReceiver" android:exported="false"/>
         <receiver android:name=".PomodoroBootReceiver" android:exported="true" android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
             <intent-filter>

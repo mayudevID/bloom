@@ -23,6 +23,7 @@ class PomodoroAlarmReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        synchronized(PomodoroRuntimeMutationLock) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val raw = prefs.getString(RUNTIME_KEY, null) ?: return
         val runtime = try { JSONObject(raw) } catch (_: Exception) { return }
@@ -51,7 +52,7 @@ class PomodoroAlarmReceiver : BroadcastReceiver() {
         // complete new snapshot is a single SharedPreferences value write.
         val editor = prefs.edit().putString(RUNTIME_KEY, runtime.toString())
         if (isFinal) creditFocusAtomically(prefs, editor, runtime)
-        editor.commit()
+        if (!editor.commit()) return
         showCompletion(context, runtime, session, total, isFinal)
 
         if (isFinal) {
@@ -62,6 +63,7 @@ class PomodoroAlarmReceiver : BroadcastReceiver() {
                 .putExtra(PomodoroForegroundService.EXTRA_RUNTIME, runtime.toString())
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service)
             else context.startService(service)
+        }
         }
     }
 
@@ -137,8 +139,24 @@ class PomodoroBootReceiver : BroadcastReceiver() {
     }
 }
 
+class PomodoroExactAlarmPermissionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ||
+            Build.VERSION.SDK_INT < 31) return
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        if (!alarmManager.canScheduleExactAlarms()) return
+        val raw = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getString("flutter.__pomodoro_runtime_v1__", null) ?: return
+        val runtime = try { JSONObject(raw) } catch (_: Exception) { return }
+        if (PomodoroForegroundService.isValid(runtime) && runtime.optString("status") == "running") {
+            PomodoroForegroundService.scheduleAlarm(context, runtime)
+        }
+    }
+}
+
 class PomodoroActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        synchronized(PomodoroRuntimeMutationLock) {
         if (intent.action != PomodoroForegroundService.ACTION_NOTIFICATION) return
         val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val raw = prefs.getString("flutter.__pomodoro_runtime_v1__", null) ?: return
@@ -203,6 +221,7 @@ class PomodoroActionReceiver : BroadcastReceiver() {
                 putExtra("pomodoro_run_id", runtime.optString("runId"))
             }
             context.startActivity(open)
+        }
         }
     }
 }

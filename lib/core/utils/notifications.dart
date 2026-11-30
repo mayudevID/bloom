@@ -70,13 +70,15 @@ class NotificationService {
 
     const initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/launcher_icon');
-    final initializationSettingsDarwin = DarwinInitializationSettings(
-      requestAlertPermission: requestPermissions,
-      requestBadgePermission: requestPermissions,
-      requestSoundPermission: requestPermissions,
+    const initializationSettingsDarwin = DarwinInitializationSettings(
+      // Permission prompting is handled once below; initialization must not
+      // also trigger an independent iOS authorization request.
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
     );
 
-    final initializationSettings = InitializationSettings(
+    const initializationSettings = InitializationSettings(
       android: initializationSettingsAndroid,
       iOS: initializationSettingsDarwin,
       macOS: initializationSettingsDarwin,

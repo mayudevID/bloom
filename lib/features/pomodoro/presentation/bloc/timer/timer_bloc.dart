@@ -20,6 +20,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     required Future<void> Function(PomodoroRuntime) scheduleCompletion,
     required Future<void> Function(PomodoroRuntime) cancelCompletion,
     required PomodoroPlatform platform,
+    Future<void> Function()? onRuntimeChanged,
   })  : _ticker = ticker,
         _localUserDataRepository = localUserDataRepository,
         _runtimeStore = runtimeStore,
@@ -27,6 +28,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
         _scheduleCompletion = scheduleCompletion,
         _cancelCompletion = cancelCompletion,
         _platform = platform,
+        _onRuntimeChanged = onRuntimeChanged ?? _noOp,
         super(const LoadingState(0, 0, false, false)) {
     on<TimerEvent>(_onEvent, transformer: _sequential());
   }
@@ -51,12 +53,15 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
   final Future<void> Function(PomodoroRuntime) _scheduleCompletion;
   final Future<void> Function(PomodoroRuntime) _cancelCompletion;
   final PomodoroPlatform _platform;
+  final Future<void> Function() _onRuntimeChanged;
   StreamSubscription<int>? _tickerSubscription;
   PomodoroRuntime? _runtime;
   PomodoroModel? _template;
   Duration? _monotonicDeadline;
   int _generation = 0;
   bool _completionInProgress = false;
+
+  static Future<void> _noOp() async {}
 
   @override
   Future<void> close() async {
@@ -121,6 +126,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     } else {
       emit(_stateFor(runtime, runtime.remainingMs));
     }
+    await _onRuntimeChanged();
   }
 
   int _remainingFor(PomodoroRuntime runtime) {
@@ -190,6 +196,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     _monotonicDeadline =
         _clock.monotonicNow + Duration(milliseconds: remaining);
     await _runtimeStore.save(runtime);
+    await _onRuntimeChanged();
     await _scheduleCompletion(runtime);
     await _platform.startOrUpdate(runtime);
     _startDisplayTicker(runtime.generation);
@@ -218,6 +225,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     _generation = paused.generation;
     _monotonicDeadline = null;
     await _runtimeStore.save(paused);
+    await _onRuntimeChanged();
     await _platform.startOrUpdate(paused);
     emit(TimerRunPause(remaining, paused.sessionIndex, false, false));
   }
@@ -251,6 +259,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     _generation = cancelled.generation;
     _monotonicDeadline = null;
     await _runtimeStore.save(cancelled);
+    await _onRuntimeChanged();
     await _platform.stop();
     emit(TimerRunCancelled(0, cancelled.sessionIndex, false, false));
   }
@@ -290,6 +299,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
     _generation = next.generation;
     _monotonicDeadline = _clock.monotonicNow + Duration(milliseconds: duration);
     await _runtimeStore.save(next);
+    await _onRuntimeChanged();
     await _scheduleCompletion(next);
     await _platform.startOrUpdate(next);
     _startDisplayTicker(next.generation);
@@ -360,6 +370,7 @@ class TimerBloc extends Bloc<TimerEvent, TimerState> {
       _monotonicDeadline = null;
       // Persist the idempotency marker before external side effects.
       await _runtimeStore.save(next);
+      await _onRuntimeChanged();
       if (isFinal) await _creditFocusOnce(next);
       if (isFinal) {
         await _platform.stop();
