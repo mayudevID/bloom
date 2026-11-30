@@ -1,10 +1,10 @@
 import 'package:bloc/bloc.dart';
-import '../../../../../core/utils/function.dart';
+import 'dart:math';
 import '../../../domain/todos_repository.dart';
 import 'package:equatable/equatable.dart';
 
-import '../../../../../core/utils/notifications.dart';
 import '../../../data/models/task_model.dart';
+import '../../../domain/todo_reminder_service.dart';
 
 part 'add_todo_state.dart';
 
@@ -39,10 +39,23 @@ class AddTodoCubit extends Cubit<AddTodoState> {
     }
   }
 
-  void saveTodo() async {
+  Future<void> saveTodo() async {
+    if (state.isSaving) return;
+    if (state.isTime && !state.isChoose) {
+      emit(state.copyWith(
+          saveError:
+              'Choose a reminder date and time, or turn the reminder off.'));
+      return;
+    }
+    if (state.isTime && !state.dateTime.isAfter(DateTime.now())) {
+      emit(state.copyWith(
+          saveError: 'Choose a future date and time for the reminder.'));
+      return;
+    }
+    emit(state.copyWith(isSaving: true, saveError: null));
     try {
       final TaskModel taskModel = TaskModel(
-        taskId: getRandomId(),
+        taskId: Random.secure().nextInt(100000000),
         title: state.title,
         dateTime: state.dateTime,
         description: state.description,
@@ -52,15 +65,11 @@ class AddTodoCubit extends Cubit<AddTodoState> {
         isChecked: false,
       );
 
-      if (state.isTime && state.isChoose) {
-        createTaskNotification(taskModel);
-      }
-
-      await _todosRepository.saveTodo(taskModel);
-
-      //return true;
-    } catch (e) {
-      //return false;
+      final reminderStatus = await _todosRepository.createTodo(taskModel);
+      emit(state.copyWith(isSaving: false, reminderStatus: reminderStatus));
+    } on Object catch (error) {
+      emit(state.copyWith(
+          isSaving: false, saveError: 'Task could not be saved: $error'));
     }
   }
 }

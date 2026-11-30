@@ -9,6 +9,7 @@ import '../../../../core/utils/function.dart';
 import '../../../../core/utils/theme.dart';
 import '../../data/models/task_model.dart';
 import '../../domain/todos_repository.dart';
+import '../../domain/todo_reminder_service.dart';
 import '../bloc/edit_todo/edit_todo_cubit.dart';
 
 class EditTaskPage extends StatelessWidget {
@@ -74,7 +75,29 @@ class EditTaskPageContent extends StatelessWidget {
       backgroundColor: naturalWhite,
       body: BlocListener<EditTodoCubit, EditTodoState>(
         listener: (context, state) {
+          if (state.saveError != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(state.saveError!)),
+            );
+            return;
+          }
           if (state.editTodoStatus == EditTodoStatus.saved) {
+            final status = state.reminderStatus;
+            if (status == TodoReminderStatus.denied ||
+                status == TodoReminderStatus.failed ||
+                status == TodoReminderStatus.deferred ||
+                status == TodoReminderStatus.scheduledInexact) {
+              final message = status == TodoReminderStatus.denied
+                  ? 'Task saved, but notifications are disabled. Enable them in Settings to receive reminders.'
+                  : status == TodoReminderStatus.scheduledInexact
+                      ? 'Task saved. Android may deliver this reminder later than requested. Enable Alarms & reminders in app settings for exact timing.'
+                      : status == TodoReminderStatus.deferred
+                          ? 'Task saved. This reminder is waiting for notification scheduling capacity.'
+                          : 'Task saved, but its reminder could not be scheduled. It will be retried later.';
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(message)),
+              );
+            }
             Navigator.of(context)
               ..pop()
               ..pop(false)
@@ -324,40 +347,32 @@ class EditTaskPageContent extends StatelessWidget {
                 ],
               ),
               const Spacer(),
-              GestureDetector(
-                onTap: () async {
-                  if (title.trim().isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          "Please input the name of habit",
-                        ),
-                      ),
-                    );
-                  } else {
-                    context.read<EditTodoCubit>().saveTodo();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          "Task Updated",
-                        ),
-                      ),
-                    );
-                  }
-                  //_saveTask();
-                },
-                child: Container(
-                  width: 202,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    color: naturalBlack,
-                  ),
-                  child: Center(
-                    child: Text(
-                      "Save",
-                      style: buttonSmall.copyWith(
-                        color: naturalWhite,
+              BlocBuilder<EditTodoCubit, EditTodoState>(
+                builder: (context, state) => GestureDetector(
+                  onTap: state.isSaving
+                      ? null
+                      : () async {
+                          if (title.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Please enter a task title.'),
+                              ),
+                            );
+                            return;
+                          }
+                          await context.read<EditTodoCubit>().saveTodo();
+                        },
+                  child: Container(
+                    width: 202,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      color: naturalBlack,
+                    ),
+                    child: Center(
+                      child: Text(
+                        state.isSaving ? 'Saving…' : 'Save',
+                        style: buttonSmall.copyWith(color: naturalWhite),
                       ),
                     ),
                   ),

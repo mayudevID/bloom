@@ -15,6 +15,10 @@ class EditTodoState extends Equatable {
     required this.isChoose,
     required this.editTodoStatus,
     required this.newTaskModel,
+    this.hasSelectedNewTime = false,
+    this.isSaving = false,
+    this.saveError,
+    this.reminderStatus,
   });
 
   factory EditTodoState.initial(TaskModel taskModel) {
@@ -43,9 +47,13 @@ class EditTodoState extends Equatable {
   final bool isChoose;
   final EditTodoStatus editTodoStatus;
   final TaskModel newTaskModel;
+  final bool hasSelectedNewTime;
+  final bool isSaving;
+  final String? saveError;
+  final TodoReminderStatus? reminderStatus;
 
   @override
-  List<Object> get props => [
+  List<Object?> get props => [
         taskId,
         title,
         dateTime,
@@ -57,6 +65,10 @@ class EditTodoState extends Equatable {
         isChoose,
         editTodoStatus,
         newTaskModel,
+        hasSelectedNewTime,
+        isSaving,
+        saveError,
+        reminderStatus,
       ];
 
   EditTodoState copyWith({
@@ -71,6 +83,10 @@ class EditTodoState extends Equatable {
     bool? isChoose,
     EditTodoStatus? editTodoStatus,
     TaskModel? newTaskModel,
+    bool? hasSelectedNewTime,
+    bool? isSaving,
+    String? saveError,
+    TodoReminderStatus? reminderStatus,
   }) {
     return EditTodoState(
       taskId: taskId ?? this.taskId,
@@ -84,6 +100,10 @@ class EditTodoState extends Equatable {
       isChoose: isChoose ?? this.isChoose,
       editTodoStatus: editTodoStatus ?? this.editTodoStatus,
       newTaskModel: newTaskModel ?? this.newTaskModel,
+      hasSelectedNewTime: hasSelectedNewTime ?? this.hasSelectedNewTime,
+      isSaving: isSaving ?? this.isSaving,
+      saveError: saveError,
+      reminderStatus: reminderStatus ?? this.reminderStatus,
     );
   }
 }

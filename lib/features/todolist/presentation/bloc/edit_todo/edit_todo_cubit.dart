@@ -1,9 +1,9 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 
-import '../../../../../core/utils/notifications.dart';
 import '../../../data/models/task_model.dart';
 import '../../../domain/todos_repository.dart';
+import '../../../domain/todo_reminder_service.dart';
 
 part 'edit_todo_state.dart';
 
@@ -27,7 +27,8 @@ class EditTodoCubit extends Cubit<EditTodoState> {
   }
 
   void timeChanged(DateTime time) {
-    emit(state.copyWith(dateTime: time, isChoose: true));
+    emit(state.copyWith(
+        dateTime: time, isChoose: true, hasSelectedNewTime: true));
   }
 
   void tagsChanged(String value) {
@@ -42,8 +43,23 @@ class EditTodoCubit extends Cubit<EditTodoState> {
     }
   }
 
-  void saveTodo() async {
-    emit(state.copyWith(editTodoStatus: EditTodoStatus.load));
+  Future<void> saveTodo() async {
+    if (state.isSaving) return;
+    if (state.isTime && !state.isChoose) {
+      emit(state.copyWith(
+          saveError:
+              'Choose a reminder date and time, or turn the reminder off.'));
+      return;
+    }
+    if (state.isTime &&
+        state.hasSelectedNewTime &&
+        !state.dateTime.isAfter(DateTime.now())) {
+      emit(state.copyWith(
+          saveError: 'Choose a future date and time for the reminder.'));
+      return;
+    }
+    emit(state.copyWith(
+        editTodoStatus: EditTodoStatus.load, isSaving: true, saveError: null));
     try {
       final TaskModel newTaskModel = TaskModel(
         taskId: _taskModel.taskId,
@@ -56,16 +72,7 @@ class EditTodoCubit extends Cubit<EditTodoState> {
         isChecked: state.isChecked,
       );
 
-      if (state.isTime && state.isChoose) {
-        if (state.dateTime != _taskModel.dateTime) {
-          await cancelTaskNotification(_taskModel.taskId);
-          await createTaskNotification(newTaskModel);
-        }
-      } else if (state.isTime == false) {
-        await cancelTaskNotification(_taskModel.taskId);
-      }
-
-      await _todosRepository.saveTodo(newTaskModel);
+      final reminderStatus = await _todosRepository.saveTodo(newTaskModel);
 
       final getNewData = await _todosRepository.getTodos().first;
       final newDataRecentIndex = getNewData
@@ -75,10 +82,15 @@ class EditTodoCubit extends Cubit<EditTodoState> {
         state.copyWith(
           editTodoStatus: EditTodoStatus.saved,
           newTaskModel: getNewData[newDataRecentIndex],
+          isSaving: false,
+          reminderStatus: reminderStatus,
         ),
       );
-    } catch (e) {
-      emit(state.copyWith(editTodoStatus: EditTodoStatus.error));
+    } on Object catch (error) {
+      emit(state.copyWith(
+          editTodoStatus: EditTodoStatus.error,
+          isSaving: false,
+          saveError: 'Task could not be saved: $error'));
     }
   }
 }

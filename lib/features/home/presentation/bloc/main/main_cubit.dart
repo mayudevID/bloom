@@ -47,12 +47,7 @@ class MainCubit extends Cubit<MainState> {
     }
 
     if (todosData != null) {
-      for (final taskModel in todosData) {
-        if (taskModel.dateTime.isAfter(DateTime.now())) {
-          createTaskNotification(taskModel);
-        }
-      }
-      _todosRepository.saveFromBackup(todosData);
+      await _todosRepository.saveFromBackup(todosData);
     }
 
     if (habitsData != null) {

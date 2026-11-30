@@ -417,6 +417,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000005 /* Profile-dev.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = "(DEV) Bloom";
 				APP_DISPLAY_NAME = "(DEV) Bloom";
 				APP_FLAVOR = dev;
@@ -448,6 +449,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000003 /* Release-prod.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = Bloom;
 				APP_DISPLAY_NAME = Bloom;
 				APP_FLAVOR = prod;
@@ -634,6 +636,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000006 /* Release-dev.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = "(DEV) Bloom";
 				APP_DISPLAY_NAME = "(DEV) Bloom";
 				APP_FLAVOR = dev;
@@ -717,6 +720,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000001 /* Debug-prod.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = Bloom;
 				APP_DISPLAY_NAME = Bloom;
 				APP_FLAVOR = prod;
@@ -749,6 +753,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000004 /* Debug-dev.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = "(DEV) Bloom";
 				APP_DISPLAY_NAME = "(DEV) Bloom";
 				APP_FLAVOR = dev;
@@ -781,6 +786,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B10000000000000000000002 /* Profile-prod.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				APP_BUNDLE_NAME = Bloom;
 				APP_DISPLAY_NAME = Bloom;
 				APP_FLAVOR = prod;

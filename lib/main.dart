@@ -85,15 +85,17 @@ Future<void> main() async {
       plugin: sharedPreferences,
     ),
   );
-  final todosRepository = TodosRepository(
-    todosApi: LocalStorageTodosApi(
-      plugin: sharedPreferences,
-    ),
-  );
   final todosHistoryRepository = TodosHistoryRepository(
     todosApi: LocalStorageHistoryTodosApi(
       plugin: sharedPreferences,
     ),
+  );
+  final todosRepository = TodosRepository(
+    todosApi: LocalStorageTodosApi(
+      plugin: sharedPreferences,
+    ),
+    historyRepository: todosHistoryRepository,
+    reminderService: const NotificationTodoReminderService(),
   );
   final pomodorosRepository = PomodorosRepository(
     pomodorosApi: LocalStoragePomodorosApi(
@@ -265,6 +267,7 @@ class _BloomAppViewState extends State<BloomAppView>
       await processInitialNotificationIfAny();
       await _reconcileHabitProgress();
       await processDueHabitNotifications();
+      await reconcileTaskNotifications();
     });
   }
 
@@ -283,6 +286,7 @@ class _BloomAppViewState extends State<BloomAppView>
     if (state == AppLifecycleState.resumed) {
       _reconcileHabitProgress();
       processDueHabitNotifications();
+      reconcileTaskNotifications();
     }
     context
         .read<PomodoroWakelockCoordinator>()
@@ -302,6 +306,7 @@ class _BloomAppViewState extends State<BloomAppView>
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       navigatorKey: appNavigatorKey,
+      navigatorObservers: [TaskDetailNavigationObserver()],
       home: BlocListener<AppBloc, AppState>(
         listener: (context, state) {
           if (state.status == AppStatus.unauthenticated) {

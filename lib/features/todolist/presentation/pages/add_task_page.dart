@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/utils/function.dart';
 import '../../../../core/utils/theme.dart';
 import '../bloc/add_todo/add_todo_cubit.dart';
+import '../../domain/todo_reminder_service.dart';
 
 class AddTaskPage extends StatelessWidget {
   const AddTaskPage({Key? key}) : super(key: key);
@@ -138,23 +139,19 @@ class AddTaskPageContent extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text("Time", style: textParagraph),
-                // SizedBox(
-                //   width: 34,
-                //   height: 20,
-                //   child: BlocBuilder<AddTodoCubit, AddTodoState>(
-                //     builder: (context, state) {
-                //       return Switch(
-                //         inactiveTrackColor: greyLight,
-                //         inactiveThumbColor: greyDark,
-                //         activeThumbColor: naturalBlack,
-                //         value: state.isTime,
-                //         onChanged: (val) {
-                //           context.read<AddTodoCubit>().isTimeChanged(val);
-                //         },
-                //       );
-                //     },
-                //   ),
-                // ),
+                SizedBox(
+                  width: 48,
+                  height: 28,
+                  child: BlocBuilder<AddTodoCubit, AddTodoState>(
+                    builder: (context, state) => Switch(
+                      inactiveTrackColor: greyLight,
+                      inactiveThumbColor: greyDark,
+                      activeThumbColor: naturalBlack,
+                      value: state.isTime,
+                      onChanged: context.read<AddTodoCubit>().isTimeChanged,
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -299,41 +296,54 @@ class AddTaskPageContent extends StatelessWidget {
               ],
             ),
             const Spacer(),
-            GestureDetector(
-              onTap: () async {
-                if (title.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        "Please input the name of habit",
-                      ),
-                    ),
-                  );
-                } else {
-                  context.read<AddTodoCubit>().saveTodo();
-                  Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        "Task Added",
-                      ),
-                    ),
-                  );
-                }
-                //_saveTask();
-              },
-              child: Container(
-                width: 202,
-                height: 40,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  color: naturalBlack,
-                ),
-                child: Center(
-                  child: Text(
-                    "Save",
-                    style: buttonSmall.copyWith(
-                      color: naturalWhite,
+            BlocBuilder<AddTodoCubit, AddTodoState>(
+              builder: (context, state) => GestureDetector(
+                onTap: state.isSaving
+                    ? null
+                    : () async {
+                        if (title.trim().isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Please enter a task title.'),
+                            ),
+                          );
+                          return;
+                        }
+                        final cubit = context.read<AddTodoCubit>();
+                        await cubit.saveTodo();
+                        if (!context.mounted) return;
+                        if (cubit.state.saveError != null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(cubit.state.saveError!)),
+                          );
+                          return;
+                        }
+                        final messenger = ScaffoldMessenger.of(context);
+                        Navigator.of(context).pop();
+                        final status = cubit.state.reminderStatus;
+                        final message = status == TodoReminderStatus.denied
+                            ? 'Task saved, but notifications are disabled. Enable them in Settings to receive reminders.'
+                            : status == TodoReminderStatus.scheduledInexact
+                                ? 'Task saved. Android may deliver this reminder later than requested. Enable Alarms & reminders in app settings for exact timing.'
+                                : status == TodoReminderStatus.deferred
+                                    ? 'Task saved. This reminder is waiting for notification scheduling capacity.'
+                                    : status == TodoReminderStatus.failed
+                                        ? 'Task saved, but its reminder could not be scheduled. It will be retried later.'
+                                        : 'Task Added';
+                        messenger
+                            .showSnackBar(SnackBar(content: Text(message)));
+                      },
+                child: Container(
+                  width: 202,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    color: naturalBlack,
+                  ),
+                  child: Center(
+                    child: Text(
+                      state.isSaving ? 'Saving…' : 'Save',
+                      style: buttonSmall.copyWith(color: naturalWhite),
                     ),
                   ),
                 ),

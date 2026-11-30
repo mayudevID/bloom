@@ -20,12 +20,13 @@ class LocalStorageTodosApi extends TodosApi {
 
   final _todoStreamController =
       BehaviorSubject<List<TaskModel>>.seeded(const []);
+  Future<void> _writeQueue = Future<void>.value();
 
   @visibleForTesting
   static const kTodosCollectionKey = '__todos_collection_key__';
 
   String? _getValue(String key) => _plugin.getString(key);
-  Future<void> _setValue(String key, String value) =>
+  Future<bool> _setValue(String key, String value) =>
       _plugin.setString(key, value);
 
   void _init() {
@@ -47,44 +48,55 @@ class LocalStorageTodosApi extends TodosApi {
       _todoStreamController.asBroadcastStream();
 
   @override
-  Future<void> saveTodo(TaskModel taskModel) {
-    final todos = [..._todoStreamController.value];
-    final todoIndex = todos.indexWhere((t) => t.taskId == taskModel.taskId);
-    if (todoIndex >= 0) {
-      todos[todoIndex] = taskModel;
-    } else {
-      todos.add(taskModel);
-    }
+  Future<void> saveTodo(TaskModel taskModel) => _serialize(() async {
+        final todos = [..._todoStreamController.value];
+        final todoIndex = todos.indexWhere((t) => t.taskId == taskModel.taskId);
+        if (todoIndex >= 0) {
+          todos[todoIndex] = taskModel;
+        } else {
+          todos.add(taskModel);
+        }
+        await _persist(todos);
+      });
 
-    _todoStreamController.add(todos);
-    return _setValue(kTodosCollectionKey, json.encode(todos));
+  @override
+  Future<void> deleteTodo(String id) => _serialize(() async {
+        final todos = [..._todoStreamController.value];
+        final todoIndex = todos.indexWhere((t) => t.taskId == int.tryParse(id));
+        if (todoIndex == -1) throw TodoNotFoundException();
+        todos.removeAt(todoIndex);
+        await _persist(todos);
+      });
+
+  @override
+  Future<void> saveFromBackup(List<TaskModel> listTask) => _serialize(() {
+        final ids = listTask.map((task) => task.taskId).toSet();
+        if (ids.length != listTask.length) {
+          throw StateError('Backup contains duplicate task identifiers.');
+        }
+        return _persist(listTask);
+      });
+
+  Future<void> _persist(List<TaskModel> todos) async {
+    final saved = await _setValue(kTodosCollectionKey, json.encode(todos));
+    if (!saved) throw StateError('Could not persist the to-do list.');
+    _todoStreamController.add(List.unmodifiable(todos));
+  }
+
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _writeQueue.then((_) => operation());
+    _writeQueue =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
   }
 
   @override
-  Future<void> deleteTodo(String id) async {
-    final todos = [..._todoStreamController.value];
-    final todoIndex = todos.indexWhere((t) => t.taskId == int.tryParse(id));
-    if (todoIndex == -1) {
-      throw TodoNotFoundException();
-    } else {
-      todos.removeAt(todoIndex);
-      _todoStreamController.add(todos);
-      return _setValue(kTodosCollectionKey, json.encode(todos));
-    }
-  }
-
-  @override
-  Future<void> saveFromBackup(List<TaskModel> listTask) {
-    _todoStreamController.add(listTask);
-    return _setValue(kTodosCollectionKey, json.encode(listTask));
-  }
-
-  @override
-  Future<int> clearCompleted() async {
-    await _plugin.remove(kTodosCollectionKey);
-    _todoStreamController.add([]);
-    return 1;
-  }
+  Future<int> clearCompleted() => _serialize(() async {
+        final saved = await _plugin.setString(kTodosCollectionKey, '[]');
+        if (!saved) throw StateError('Could not clear the to-do list.');
+        _todoStreamController.add([]);
+        return 1;
+      });
 
   @override
   Future<int> completeAll({required bool isCompleted}) {

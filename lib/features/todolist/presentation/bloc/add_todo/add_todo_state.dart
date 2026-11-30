@@ -11,6 +11,9 @@ class AddTodoState extends Equatable {
     required this.isTime,
     required this.isChecked,
     required this.isChoose,
+    this.isSaving = false,
+    this.saveError,
+    this.reminderStatus,
   });
 
   factory AddTodoState.initial() {
@@ -35,9 +38,12 @@ class AddTodoState extends Equatable {
   final bool isTime;
   final bool isChecked;
   final bool isChoose;
+  final bool isSaving;
+  final String? saveError;
+  final TodoReminderStatus? reminderStatus;
 
   @override
-  List<Object> get props => [
+  List<Object?> get props => [
         taskId,
         title,
         dateTime,
@@ -47,6 +53,9 @@ class AddTodoState extends Equatable {
         isTime,
         isChecked,
         isChoose,
+        isSaving,
+        saveError,
+        reminderStatus,
       ];
 
   AddTodoState copyWith({
@@ -59,6 +68,9 @@ class AddTodoState extends Equatable {
     bool? isTime,
     bool? isChecked,
     bool? isChoose,
+    bool? isSaving,
+    String? saveError,
+    TodoReminderStatus? reminderStatus,
   }) {
     return AddTodoState(
       taskId: taskId ?? this.taskId,
@@ -70,6 +82,9 @@ class AddTodoState extends Equatable {
       isTime: isTime ?? this.isTime,
       isChecked: isChecked ?? this.isChecked,
       isChoose: isChoose ?? this.isChoose,
+      isSaving: isSaving ?? this.isSaving,
+      saveError: saveError,
+      reminderStatus: reminderStatus ?? this.reminderStatus,
     );
   }
 }
