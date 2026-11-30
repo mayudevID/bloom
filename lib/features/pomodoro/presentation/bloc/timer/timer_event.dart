@@ -7,12 +7,6 @@ abstract class TimerEvent extends Equatable {
   List<Object> get props => [];
 }
 
-class SetUserData extends TimerEvent {
-  const SetUserData(this.data);
-
-  final PomodoroModel data;
-}
-
 class TimerSet extends TimerEvent {
   const TimerSet(this.data);
   final PomodoroModel data;
@@ -31,14 +25,22 @@ class TimerResumed extends TimerEvent {
   const TimerResumed();
 }
 
+class TimerCancelled extends TimerEvent {
+  const TimerCancelled();
+}
+
+class TimerNextSession extends TimerEvent {
+  const TimerNextSession();
+}
+
 class TimerReset extends TimerEvent {
   const TimerReset();
 }
 
 class TimerTicked extends TimerEvent {
-  const TimerTicked({required this.duration});
-  final int duration;
+  const TimerTicked({required this.generation});
+  final int generation;
 
   @override
-  List<Object> get props => [duration];
+  List<Object> get props => [generation];
 }

@@ -24,27 +24,25 @@ class AddPomodoroCubit extends Cubit<AddPomodoroState> {
   }
 
   void savePomodoro() async {
-    if (state.title.isEmpty) {
-      emit(state.copyWith(status: AddPomodoroStatus.error));
-      return;
-    }
     if (state.status == AddPomodoroStatus.submitting) {
       return;
     }
-    emit(state.copyWith(status: AddPomodoroStatus.initial));
+    final candidate = PomodoroModel(
+      pomodoroId: getRandomId(),
+      title: state.title.trim(),
+      durationMinutes: state.duration,
+      session: state.session,
+    );
+    if (!candidate.isValid) {
+      emit(state.copyWith(status: AddPomodoroStatus.error));
+      return;
+    }
     emit(state.copyWith(status: AddPomodoroStatus.submitting));
     try {
-      final PomodoroModel pomodoro = PomodoroModel(
-        pomodoroId: getRandomId(),
-        title: state.title,
-        durationMinutes: state.duration,
-        session: state.session,
-      );
-
-      await _pomodorosRepository.savePomodoro(pomodoro);
+      await _pomodorosRepository.savePomodoro(candidate);
       emit(state.copyWith(status: AddPomodoroStatus.success));
-    } catch (e) {
-      throw Exception();
+    } catch (_) {
+      emit(state.copyWith(status: AddPomodoroStatus.error));
     }
   }
 }

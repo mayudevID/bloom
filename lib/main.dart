@@ -28,6 +28,8 @@ import 'features/habit/data/repositories/local_storage_habits_api.dart';
 import 'features/habit/domain/habits_repository.dart';
 import 'features/pomodoro/data/repositories/local_storage_pomodoros_api.dart';
 import 'features/pomodoro/domain/pomodoros_repository.dart';
+import 'features/pomodoro/domain/pomodoro_runtime.dart';
+import 'features/pomodoro/data/pomodoro_platform.dart';
 import 'core/config/app_config.dart';
 
 const _isFlavorIntegrationTest =
@@ -181,6 +183,7 @@ class BloomApp extends StatelessWidget {
         _localUserDataRepository = localUserDataRepository,
         _saveBackupRepository = saveBackupRepository,
         _loadBackupRepository = loadBackupRepository,
+        _sharedPreferences = sharedPreferences,
         super(key: key);
   final AuthRepository _authRepository;
   final HabitsRepository _habitsRepository;
@@ -190,11 +193,15 @@ class BloomApp extends StatelessWidget {
   final LocalUserDataRepository _localUserDataRepository;
   final SaveBackupRepository _saveBackupRepository;
   final LoadBackupRepository _loadBackupRepository;
+  final SharedPreferences _sharedPreferences;
 
   @override
   Widget build(BuildContext context) {
     return MultiRepositoryProvider(
       providers: [
+        RepositoryProvider<SharedPreferences>(
+          create: (_) => _sharedPreferences,
+        ),
         RepositoryProvider<AuthRepository>(
           create: (_) => _authRepository,
         ),
@@ -267,6 +274,9 @@ class _BloomAppViewState extends State<BloomAppView>
       navigatorKey: appNavigatorKey,
       home: BlocListener<AppBloc, AppState>(
         listener: (context, state) {
+          if (state.status == AppStatus.unauthenticated) {
+            _cancelPomodoroOnLogout(context);
+          }
           Navigator.of(context).pushReplacementNamed(
             (state.status == AppStatus.unauthenticated)
                 ? RouteName.ONBOARD
@@ -281,5 +291,16 @@ class _BloomAppViewState extends State<BloomAppView>
       ),
       onGenerateRoute: AppRoute.generateRoute,
     );
+  }
+
+  Future<void> _cancelPomodoroOnLogout(BuildContext context) async {
+    final preferences = context.read<SharedPreferences>();
+    final store = SharedPreferencesPomodoroRuntimeStore(preferences);
+    final runtime = await store.load();
+    if (runtime == null) return;
+    await NotificationService.cancelPomodoroCompletion(runtime);
+    await PomodoroPlatform().stop();
+    await PomodoroPlatform().setScreenAwake(false);
+    await store.clear();
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +15,7 @@ import '../../features/authentication/data/repositories/local_auth_repository.da
 import '../../features/habit/data/models/habit_model.dart';
 import '../../features/habit/domain/habits_repository.dart';
 import '../../features/pomodoro/data/models/pomodoro_model.dart';
+import '../../features/pomodoro/domain/pomodoro_runtime.dart';
 import '../../features/todolist/data/models/task_model.dart';
 import '../routes/route_name.dart';
 
@@ -29,7 +31,8 @@ class NotificationService {
 
   static const String _taskChannelId = 'task_channel';
   static const String _habitChannelId = 'habit_channel';
-  static const String _pomodoroChannelId = 'pomodoro_channel';
+  static const String _pomodoroChannelId = 'pomodoro_completion_v2';
+  static const MethodChannel _pomodoroChannel = MethodChannel('bloom/pomodoro');
 
   static const String _taskType = 'task';
   static const String _habitType = 'habit';
@@ -85,6 +88,11 @@ class NotificationService {
       onDidReceiveBackgroundNotificationResponse:
           onBackgroundNotificationResponse,
     );
+    _pomodoroChannel.setMethodCallHandler((call) async {
+      if (call.method == 'openRun' && call.arguments is int) {
+        await _openPomodoro(call.arguments as int);
+      }
+    });
 
     await _createAndroidChannels();
     if (requestPermissions) {
@@ -108,6 +116,39 @@ class NotificationService {
 
     if (pending != null) {
       await _onNotificationResponse(pending);
+    }
+    try {
+      final templateId = await _pomodoroChannel.invokeMethod<int>(
+        'consumePendingOpen',
+      );
+      if (templateId != null) await _openPomodoro(templateId);
+    } on MissingPluginException {
+      // The activity bridge is Android-only.
+    } on PlatformException {
+      // Timer restoration remains available from the Pomodoro screen.
+    }
+  }
+
+  static Future<void> _openPomodoro(int templateId) async {
+    final raw = _sharedPreferences?.getString('__pomodoros_collection_key__');
+    if (raw == null || appNavigatorKey.currentState == null) return;
+    try {
+      final models = (json.decode(raw) as List).map(
+        (item) =>
+            PomodoroModel.fromJson(Map<String, dynamic>.from(item as Map)),
+      );
+      for (final model in models) {
+        if (model.pomodoroId == templateId && model.isValid) {
+          appNavigatorKey.currentState?.pushNamedAndRemoveUntil(
+            RouteName.TIMER,
+            (route) => route.isFirst,
+            arguments: model,
+          );
+          return;
+        }
+      }
+    } on Object {
+      return;
     }
   }
 
@@ -197,9 +238,13 @@ class NotificationService {
     await androidPlatform.createNotificationChannel(
       const AndroidNotificationChannel(
         _pomodoroChannelId,
-        'Pomodoro notifications',
-        description: 'Notification channel for pomodoro timer',
-        importance: Importance.max,
+        'Pomodoro session alarms',
+        description: 'Sound alerts when a Pomodoro session completes',
+        importance: Importance.high,
+        sound: RawResourceAndroidNotificationSound(
+          'pomodoro_session_complete',
+        ),
+        audioAttributesUsage: AudioAttributesUsage.alarm,
       ),
     );
   }
@@ -300,10 +345,19 @@ class NotificationService {
       return;
     }
 
-    final Map<String, dynamic> data =
-        Map<String, dynamic>.from(json.decode(payload) as Map);
+    late final Map<String, dynamic> data;
+    try {
+      data = Map<String, dynamic>.from(json.decode(payload) as Map);
+    } on Object {
+      return;
+    }
 
     final type = data['type'] as String?;
+    if (type == 'pomodoro') {
+      final templateId = data['templateId'] as int?;
+      if (templateId != null) await _openPomodoro(templateId);
+      return;
+    }
     final id = data['id'] as int?;
     if (type == null || id == null) {
       return;
@@ -485,21 +539,85 @@ class NotificationService {
     );
   }
 
-  static Future<void> showTimerNotification(
-    PomodoroModel pomodoroModel,
-    int currentSession,
+  static int _pomodoroNotificationId(PomodoroRuntime runtime) =>
+      1000000000 +
+      _stableNotificationHash(
+        '${runtime.runId}:${runtime.sessionIndex}',
+      );
+
+  static int _stableNotificationHash(String value) {
+    var hash = 0;
+    for (final codeUnit in value.codeUnits) {
+      hash = (31 * hash + codeUnit) & 0x3fffffff;
+    }
+    return hash;
+  }
+
+  static Future<void> schedulePomodoroCompletion(
+    PomodoroRuntime runtime,
   ) async {
-    await _plugin.show(
-      id: pomodoroModel.pomodoroId,
-      title: 'Pomodoro Timer - ${pomodoroModel.title}',
-      body: '$currentSession of ${pomodoroModel.session} sessions completed',
-      notificationDetails: _notificationDetails(
-        channelId: _pomodoroChannelId,
-        channelName: 'Pomodoro notifications',
-        channelDescription: 'Notification channel for pomodoro timer',
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // Android's elapsed-realtime AlarmManager is owned by the foreground
+      // service; its receiver reconciles the shared runtime snapshot.
+      return;
+    }
+    final deadline = runtime.sessionDeadlineMs;
+    if (deadline == null) return;
+    final scheduledDate = tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.local,
+      deadline,
+    );
+    if (!scheduledDate.isAfter(tz.TZDateTime.now(tz.local))) return;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final exactAllowed =
+        await android?.canScheduleExactNotifications() ?? false;
+    final isFinal = runtime.sessionIndex >= runtime.totalSessions;
+    await _plugin.zonedSchedule(
+      id: _pomodoroNotificationId(runtime),
+      title: isFinal ? 'Pomodoro Completed' : 'Pomodoro Session Completed',
+      body: isFinal
+          ? 'All ${runtime.totalSessions} sessions have been completed successfully.'
+          : 'Session ${runtime.sessionIndex} of ${runtime.totalSessions} completed. You can start the next session when ready.',
+      scheduledDate: scheduledDate,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          _pomodoroChannelId,
+          'Pomodoro session alarms',
+          channelDescription: 'Sound alerts when a Pomodoro session completes',
+          importance: Importance.high,
+          priority: Priority.high,
+          category: AndroidNotificationCategory.alarm,
+          sound: const RawResourceAndroidNotificationSound(
+            'pomodoro_session_complete',
+          ),
+          vibrationPattern: Int64List.fromList([0, 450, 250, 450]),
+          audioAttributesUsage: AudioAttributesUsage.alarm,
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+          sound: 'pomodoro_session_complete.wav',
+          interruptionLevel: InterruptionLevel.timeSensitive,
+        ),
       ),
+      payload: json.encode({
+        'type': 'pomodoro',
+        'runId': runtime.runId,
+        'templateId': runtime.templateId,
+        'generation': runtime.generation,
+      }),
+      androidScheduleMode: exactAllowed
+          ? AndroidScheduleMode.exactAllowWhileIdle
+          : AndroidScheduleMode.inexactAllowWhileIdle,
     );
   }
+
+  static Future<void> cancelPomodoroCompletion(
+    PomodoroRuntime runtime,
+  ) =>
+      _plugin.cancel(id: _pomodoroNotificationId(runtime));
 
   static Future<void> cancelTask(int taskId) => _plugin.cancel(id: taskId);
 
@@ -587,16 +705,6 @@ Future<void> createTaskNotification(TaskModel taskModel) {
 
 Future<void> createHabitNotification(HabitModel habitModel, int day) {
   return NotificationService.scheduleHabitNotification(habitModel, day);
-}
-
-Future<void> createTimerNotification(
-  PomodoroModel pomodoroModel,
-  int currentSession,
-) {
-  return NotificationService.showTimerNotification(
-    pomodoroModel,
-    currentSession,
-  );
 }
 
 Future<void> cancelTaskNotification(int taskId) {

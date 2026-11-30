@@ -13,7 +13,7 @@ abstract class TimerState extends Equatable {
   final bool isCompleted;
 
   @override
-  List<Object> get props => [duration];
+  List<Object> get props => [duration, session, isRunning, isCompleted];
 }
 
 class TimerInitial extends TimerState {
@@ -79,6 +79,24 @@ class TimerRunComplete extends TimerState {
           isRunning,
           isCompleted,
         );
+}
+
+class TimerRunAwaitingNext extends TimerState {
+  const TimerRunAwaitingNext(
+    int duration,
+    int session,
+    bool isRunning,
+    bool isCompleted,
+  ) : super(duration, session, isRunning, isCompleted);
+}
+
+class TimerRunCancelled extends TimerState {
+  const TimerRunCancelled(
+    int duration,
+    int session,
+    bool isRunning,
+    bool isCompleted,
+  ) : super(duration, session, isRunning, isCompleted);
 }
 
 class LoadingState extends TimerState {

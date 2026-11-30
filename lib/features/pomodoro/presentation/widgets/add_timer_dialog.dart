@@ -79,6 +79,18 @@ class AddTimerDialogContent extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
+          BlocBuilder<AddPomodoroCubit, AddPomodoroState>(
+            buildWhen: (previous, current) => previous.status != current.status,
+            builder: (context, state) => state.status == AddPomodoroStatus.error
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Enter a title and choose valid timer settings.',
+                      style: smallTextLink.copyWith(color: Colors.red),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [

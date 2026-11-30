@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../bloc/timer/timer_bloc.dart';
 import '../../../../core/utils/theme.dart';
 
 class ExitTimerDialog extends StatelessWidget {
@@ -28,6 +30,7 @@ class ExitTimerDialog extends StatelessWidget {
                 const SizedBox(width: 90),
                 GestureDetector(
                   onTap: () {
+                    context.read<TimerBloc>().add(const TimerCancelled());
                     Navigator.of(context)
                       ..pop()
                       ..pop();

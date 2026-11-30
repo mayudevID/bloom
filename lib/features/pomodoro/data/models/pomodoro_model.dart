@@ -39,4 +39,24 @@ class PomodoroModel {
   );
 
   Map<String, dynamic> toJson() => _$PomodoroModelToJson(this);
+
+  static const minDurationMinutes = 5;
+  static const maxDurationMinutes = 45;
+  static const minSessions = 1;
+  static const maxSessions = 5;
+
+  bool get isValid =>
+      pomodoroId >= 0 &&
+      title.trim().isNotEmpty &&
+      title.trim().length <= 25 &&
+      durationMinutes >= minDurationMinutes &&
+      durationMinutes <= maxDurationMinutes &&
+      session >= minSessions &&
+      session <= maxSessions;
+
+  void validate() {
+    if (!isValid) {
+      throw ArgumentError('Invalid Pomodoro configuration.');
+    }
+  }
 }

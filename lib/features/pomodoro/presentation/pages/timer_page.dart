@@ -1,13 +1,16 @@
-import '../../../../core/utils/notifications.dart';
 import '../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../data/models/pomodoro_model.dart';
+import '../../data/pomodoro_platform.dart';
+import '../../domain/pomodoro_runtime.dart';
 import '../bloc/timer/timer_bloc.dart';
 import '../widgets/timer_circle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/utils/theme.dart';
+import '../../../../core/utils/notifications.dart';
 import '../bloc/timer/ticker.dart';
 import '../widgets/exit_timer_dialog.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class TimerPage extends StatelessWidget {
   const TimerPage({
@@ -22,6 +25,13 @@ class TimerPage extends StatelessWidget {
       create: (context) => TimerBloc(
         ticker: const Ticker(),
         localUserDataRepository: context.read<LocalUserDataRepository>(),
+        runtimeStore: SharedPreferencesPomodoroRuntimeStore(
+          context.read<SharedPreferences>(),
+        ),
+        clock: PomodoroRuntimeClock(),
+        platform: PomodoroPlatform(),
+        scheduleCompletion: NotificationService.schedulePomodoroCompletion,
+        cancelCompletion: NotificationService.cancelPomodoroCompletion,
       )..add(
           TimerSet(initPomodoroModel),
         ),
@@ -30,7 +40,7 @@ class TimerPage extends StatelessWidget {
   }
 }
 
-class TimerPageContent extends StatelessWidget {
+class TimerPageContent extends StatefulWidget {
   const TimerPageContent({
     Key? key,
     required this.pModel,
@@ -38,18 +48,44 @@ class TimerPageContent extends StatelessWidget {
   final PomodoroModel pModel;
 
   @override
+  State<TimerPageContent> createState() => _TimerPageContentState();
+}
+
+class _TimerPageContentState extends State<TimerPageContent>
+    with WidgetsBindingObserver {
+  PomodoroModel get pModel => widget.pModel;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    PomodoroPlatform().setScreenAwake(false);
+    super.dispose();
+  }
+
+  void _syncScreenAwake() {
+    final visible =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final running = context.read<TimerBloc>().state is TimerRunInProgress;
+    PomodoroPlatform().setScreenAwake(visible && running);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncScreenAwake();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: yellowLight,
       body: BlocListener<TimerBloc, TimerState>(
-        listener: (context, state) {
-          if (state is TimerRunComplete) {
-            createTimerNotification(pModel, state.session);
-            if (state.isCompleted && state.session == pModel.session) {
-              context.read<TimerBloc>().add(SetUserData(pModel));
-            }
-          }
-        },
+        listener: (context, state) => _syncScreenAwake(),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
@@ -114,11 +150,12 @@ class TimerPageContent extends StatelessWidget {
                           context.read<TimerBloc>().add(const TimerPaused());
                         } else if (state is TimerRunPause) {
                           context.read<TimerBloc>().add(const TimerResumed());
+                        } else if (state is TimerRunAwaitingNext) {
+                          context.read<TimerBloc>().add(
+                                const TimerNextSession(),
+                              );
                         } else if (state is TimerRunComplete) {
-                          if (state.isCompleted &&
-                              state.session < pModel.session) {
-                            context.read<TimerBloc>().add(TimerSet(pModel));
-                          }
+                          Navigator.of(context).pop();
                         }
                       },
                       child: Container(

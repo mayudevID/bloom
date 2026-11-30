@@ -38,12 +38,21 @@ class LocalStoragePomodorosApi extends PomodorosApi {
   void _init() {
     final pomodorosJson = _getValue(kPomodorosCollectionKey);
     if (pomodorosJson != null) {
-      final pomodoros = List<Map>.from(json.decode(pomodorosJson) as List)
-          .map(
-            (jsonMap) =>
-                PomodoroModel.fromJson(Map<String, dynamic>.from(jsonMap)),
-          )
-          .toList();
+      final pomodoros = <PomodoroModel>[];
+      try {
+        for (final jsonMap in json.decode(pomodorosJson) as List) {
+          try {
+            final model = PomodoroModel.fromJson(
+              Map<String, dynamic>.from(jsonMap as Map),
+            );
+            if (model.isValid) pomodoros.add(model);
+          } on Object {
+            continue;
+          }
+        }
+      } on Object {
+        // Ignore an unreadable collection rather than crashing app startup.
+      }
       _pomodoroStreamController.add(pomodoros);
     } else {
       _pomodoroStreamController.add(const []);
@@ -51,8 +60,16 @@ class LocalStoragePomodorosApi extends PomodorosApi {
 
     final pomodoroRecentList = _getValueRl(kPomodorosRlCollectionKey);
     if (pomodoroRecentList != null) {
-      final pomodoro = PomodoroModel.fromJson(json.decode(pomodoroRecentList));
-      _pomodoroRecentListStreamController.add(pomodoro);
+      try {
+        final pomodoro = PomodoroModel.fromJson(
+          Map<String, dynamic>.from(json.decode(pomodoroRecentList) as Map),
+        );
+        _pomodoroRecentListStreamController.add(
+          pomodoro.isValid ? pomodoro : PomodoroModel.empty,
+        );
+      } on Object {
+        _pomodoroRecentListStreamController.add(PomodoroModel.empty);
+      }
     } else {
       _pomodoroRecentListStreamController.add(PomodoroModel.empty);
     }
@@ -68,6 +85,7 @@ class LocalStoragePomodorosApi extends PomodorosApi {
 
   @override
   Future<void> savePomodoro(PomodoroModel pomodoroMo) {
+    pomodoroMo.validate();
     final pomodoros = [..._pomodoroStreamController.value];
     final pomodoroIndex =
         pomodoros.indexWhere((t) => t.pomodoroId == pomodoroMo.pomodoroId);
