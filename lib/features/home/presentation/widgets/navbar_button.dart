@@ -18,6 +18,7 @@ class NavbarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () => context.read<MainCubit>().setTab(value),
+      behavior: HitTestBehavior.translucent,
       child: Image.asset(
         groupVal == value
             ? 'assets/icons/${icon}_select.png'

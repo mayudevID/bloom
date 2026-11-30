@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'core/routes/app_route.dart';
@@ -61,47 +62,6 @@ Future<void> main() async {
     return;
   }
 
-  // AwesomeNotifications().initialize(
-  //   'resource://drawable/res_app_icon',
-  //   [
-  //     NotificationChannel(
-  //       channelKey: 'pomodoro_channel',
-  //       channelName: 'Pomodoro notifications',
-  //       channelDescription: 'Notification channel for pomodoro timer',
-  //       defaultColor: yellowDark,
-  //       importance: NotificationImportance.High,
-  //       ledColor: Colors.white,
-  //       vibrationPattern: mediumVibrationPattern,
-  //       channelShowBadge: true,
-  //       playSound: true,
-  //       soundSource: "resource://raw/res_music",
-  //     ),
-  //     NotificationChannel(
-  //       channelKey: 'task_channel',
-  //       channelName: 'Task notifications',
-  //       channelDescription: 'Notification channel for task reminder',
-  //       defaultColor: yellowDark,
-  //       importance: NotificationImportance.High,
-  //       ledColor: Colors.white,
-  //       vibrationPattern: mediumVibrationPattern,
-  //       channelShowBadge: true,
-  //       playSound: true,
-  //       soundSource: "resource://raw/res_music",
-  //     ),
-  //     NotificationChannel(
-  //       channelKey: 'habit_channel',
-  //       channelName: 'Habits notifications',
-  //       channelDescription: 'Notification channel for habit reminder',
-  //       defaultColor: yellowDark,
-  //       importance: NotificationImportance.High,
-  //       ledColor: Colors.white,
-  //       vibrationPattern: mediumVibrationPattern,
-  //       channelShowBadge: true,
-  //       playSound: true,
-  //       soundSource: "resource://raw/res_music",
-  //     ),
-  //   ],
-  // );
   final sharedPreferences = await SharedPreferences.getInstance();
   final firebaseFirestore = FirebaseFirestore.instance;
   final firebaseAuth = FirebaseAuth.instance;
@@ -154,8 +114,17 @@ Future<void> main() async {
     // ignore: avoid_redundant_argument_values
     requestPermissions: !_isFlavorIntegrationTest,
   );
+
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.white,
+      statusBarIconBrightness: Brightness.dark, // Android
+      statusBarBrightness: Brightness.light, // iOS
+    ),
+  );
+
   runApp(
-    MyApp(
+    BloomApp(
       authRepository: authRepository,
       localUserDataRepository: localUserDataRepository,
       habitsRepository: habitsRepository,
@@ -192,8 +161,8 @@ class StartupFailureApp extends StatelessWidget {
   }
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({
+class BloomApp extends StatelessWidget {
+  const BloomApp({
     Key? key,
     required AuthRepository authRepository,
     required HabitsRepository habitsRepository,
@@ -253,20 +222,21 @@ class MyApp extends StatelessWidget {
       ],
       child: BlocProvider(
         create: (context) => AppBloc(authRepository: _authRepository),
-        child: const AppView(),
+        child: const BloomAppView(),
       ),
     );
   }
 }
 
-class AppView extends StatefulWidget {
-  const AppView({Key? key}) : super(key: key);
+class BloomAppView extends StatefulWidget {
+  const BloomAppView({Key? key}) : super(key: key);
 
   @override
-  State<AppView> createState() => _AppViewState();
+  State<BloomAppView> createState() => _BloomAppViewState();
 }
 
-class _AppViewState extends State<AppView> with WidgetsBindingObserver {
+class _BloomAppViewState extends State<BloomAppView>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
@@ -306,11 +276,7 @@ class _AppViewState extends State<AppView> with WidgetsBindingObserver {
         },
         child: Scaffold(
           backgroundColor: naturalWhite,
-          body: Center(
-            child: CircularProgressIndicator(
-              color: naturalBlack,
-            ),
-          ),
+          body: const SizedBox.shrink(),
         ),
       ),
       onGenerateRoute: AppRoute.generateRoute,

@@ -23,7 +23,7 @@ void main() {
     await app.main();
     await tester.pump(const Duration(seconds: 2));
 
-    expect(find.byType(app.MyApp), findsOneWidget);
+    expect(find.byType(app.BloomApp), findsOneWidget);
     expect(Firebase.apps, hasLength(1));
     expect(
       Firebase.app().options.appId,

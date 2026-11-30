@@ -1,4 +1,146 @@
 {
-  "java.configuration.updateBuildConfiguration": "disabled",
-  "dart.flutterSdkPath": ".fvm/versions/3.41.1"
+  "workbench.iconTheme": "material-icon-theme",
+  "workbench.editor.enablePreview": false,
+  "workbench.startupEditor": "none",
+  "workbench.editor.empty.hint": "hidden",
+  "window.titleBarStyle": "custom",
+  "editor.fontFamily": "Fira Code",
+  "editor.fontLigatures": true,
+  "editor.fontSize": 14,
+  "editor.formatOnSave": true,
+  "editor.largeFileOptimizations": false,
+  "git.autofetch": true,
+  "git.enableSmartCommit": true,
+  "git.openRepositoryInParentFolders": "never",
+  "jupyter.askForKernelRestart": false,
+  "notebook.output.textLineLimit": 100,
+  "notebook.output.scrolling": true,
+  "liveServer.settings.donotShowInfoMsg": true,
+  "python.defaultInterpreterPath": "/usr/local/bin/python3",
+  "apklab.apkSignerPath": "/Users/maul089/.apklab/uber-apk-signer-1.3.0.jar",
+  "apklab.apktoolPath": "/Users/maul089/.apklab/apktool_3.0.2.jar",
+  "apklab.jadxDirPath": "/Users/maul089/.apklab/jadx-1.5.6",
+  "apklab.smaliLspPath": "/Users/maul089/.apklab/smali-lsp-1.5.0.jar",
+  "dart.flutterSdkPath": "/Users/maul089/fvm/versions/3.47.9",
+  "dart.debugExternalPackageLibraries": false,
+  "dart.debugSdkLibraries": false,
+  "dart.autoImportCompletions": true,
+  "dart.completeFunctionCalls": true,
+  "dart.enableSnippets": true,
+  "dart.enableServerSnippets": true,
+  "dart.inlayHints": true,
+  "dart.devToolsLocation": {
+    "default": "beside",
+    "inspector": "sidebar"
+  },
+  "dart.flutterCreatePlatforms": [
+    "android",
+    "ios"
+  ],
+  "[dart]": {
+    "editor.defaultFormatter": "Dart-Code.dart-code",
+    "editor.formatOnSave": true,
+    "editor.formatOnType": true,
+    "editor.quickSuggestions": {
+      "other": "on",
+      "comments": "off",
+      "strings": "off"
+    },
+    "editor.quickSuggestionsDelay": 10,
+    "editor.suggestOnTriggerCharacters": true,
+    "editor.suggest.snippetsPreventQuickSuggestions": false,
+    "editor.parameterHints.enabled": true,
+    "editor.inlineSuggest.enabled": true,
+    "editor.inlayHints.enabled": "on",
+    "editor.tabCompletion": "onlySnippets",
+    "editor.wordBasedSuggestions": "off",
+    "editor.suggestSelection": "first"
+  },
+  "javascript.updateImportsOnFileMove.enabled": "always",
+  "js/ts.updateImportsOnFileMove.enabled": "always",
+  "diffEditor.ignoreTrimWhitespace": true,
+  "github.copilot.nextEditSuggestions.enabled": false,
+  "github.copilot.enable": {
+    "*": true,
+    "plaintext": false,
+    "markdown": true,
+    "scminput": false,
+    "dart": true
+  },
+  "githubPullRequests.createOnPublishBranch": "never",
+  "yaml.schemas": {
+    "file:///Users/maul089/.vscode/extensions/continue.continue-1.2.11-darwin-arm64/config-yaml-schema.json": [
+      ".continue/**/*.yaml"
+    ],
+    "file:///Users/maul089/.vscode/extensions/continue.continue-1.2.16-darwin-arm64/config-yaml-schema.json": [
+      ".continue/**/*.yaml"
+    ],
+    "file:///Users/maul089/.vscode/extensions/continue.continue-1.2.22-darwin-arm64/config-yaml-schema.json": [
+      ".continue/**/*.yaml"
+    ]
+  },
+  "yaml.disableSchemaDetection": [
+    "**/.github/workflows/*.yml",
+    "**/.github/workflows/*.yaml",
+    "**/.gitea/workflows/*.yml",
+    "**/.gitea/workflows/*.yaml",
+    "**/.forgejo/workflows/*.yml",
+    "**/.forgejo/workflows/*.yaml"
+  ],
+  "atlascode.bitbucket.enabled": false,
+  "atlascode.jira.lastCreateSiteAndProject": {
+    "siteId": "f319071d-e492-4b2b-a7d1-19db573c0c50",
+    "projectKey": "LEARNJIRA"
+  },
+  "[dockercompose]": {
+    "editor.insertSpaces": true,
+    "editor.tabSize": 2,
+    "editor.autoIndent": "advanced",
+    "editor.defaultFormatter": "redhat.vscode-yaml"
+  },
+  "[github-actions-workflow]": {
+    "editor.defaultFormatter": "redhat.vscode-yaml"
+  },
+  "[yaml]": {
+    "diffEditor.ignoreTrimWhitespace": false
+  },
+  "[instructions]": {
+    "editor.insertSpaces": true,
+    "editor.tabSize": 2,
+    "editor.autoIndent": "advanced",
+    "editor.unicodeHighlight.ambiguousCharacters": false,
+    "editor.unicodeHighlight.invisibleCharacters": false,
+    "diffEditor.ignoreTrimWhitespace": false,
+    "editor.wordWrap": "on",
+    "editor.quickSuggestions": {
+      "comments": "off",
+      "strings": "on",
+      "other": "on"
+    },
+    "editor.wordBasedSuggestions": "off"
+  },
+  "gitlens.ai.model": "vscode",
+  "gitlens.ai.vscode.model": "copilot:gpt-4.1",
+  "chat.tools.urls.autoApprove": {
+    "https://*.haishinkit.com": {
+      "approveResponse": true
+    },
+    "https://docs.haishinkit.com": {
+      "approveRequest": true,
+      "approveResponse": false
+    }
+  },
+  "chat.tools.terminal.autoApprove": {
+    "/^mv lib/module/main/dashboard/components/dashboard_kajian_coachmark\\.dart lib/module/main/dashboard/components/dashboard_feature_coachmark_card\\.dart$/": {
+      "approve": true,
+      "matchCommandLine": true
+    },
+    "flutter": true,
+    "pod": true
+  },
+  "chat.viewSessions.orientation": "stacked",
+  "chat.tips.enabled": false,
+  "terminal.integrated.initialHint": false,
+  "terminal.integrated.mouseWheelScrollSensitivity": 3,
+  "claudeCode.preferredLocation": "panel"
 }

@@ -88,6 +88,7 @@ class MainPageContent extends StatelessWidget {
       ),
       bottomNavigationBar: BottomAppBar(
         color: naturalWhite,
+        surfaceTintColor: naturalWhite,
         shape: const CircularNotchedRectangle(),
         child: SizedBox(
           height: 56,
