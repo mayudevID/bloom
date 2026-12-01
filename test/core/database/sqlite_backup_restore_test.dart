@@ -131,4 +131,104 @@ void main() {
       [2],
     );
   });
+
+  test('restore rolls back prior collection writes and can be retried',
+      () async {
+    final tasks = TasksDao(database);
+    final habits = HabitsDao(database);
+    final profiles = PomodoroProfilesDao(database);
+    await tasks.insert('uid-A', _task(1));
+    await habits.put('uid-A', _habit(7));
+    await profiles.insert('uid-A', _pomodoro(2));
+    await tasks.insert('uid-B', _task(1, title: 'Account B'));
+
+    final db = await database.database;
+    await db.execute('''
+      CREATE TRIGGER reject_restore_profile
+      BEFORE INSERT ON pomodoro_profiles
+      WHEN NEW.user_id = 'uid-A'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected restore failure');
+      END
+    ''');
+    final restore = AccountDataTransactions(database);
+    await expectLater(
+      restore.restoreBackup(
+        'uid-A',
+        tasks: [_task(3)],
+        habits: [_habit(8)],
+        pomodoros: [_pomodoro(5)],
+      ),
+      throwsA(isA<Exception>()),
+    );
+    expect((await tasks.getAll('uid-A')).map((item) => item.taskId), [1]);
+    expect((await habits.getAll('uid-A')).map((item) => item.habitId), [7]);
+    expect(
+      (await profiles.getAll('uid-A')).map((item) => item.pomodoroId),
+      [2],
+    );
+    expect((await tasks.getAll('uid-B')).single.title, 'Account B');
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+
+    await db.execute('DROP TRIGGER reject_restore_profile');
+    await restore.restoreBackup(
+      'uid-A',
+      tasks: [_task(3)],
+      habits: [_habit(8)],
+      pomodoros: [_pomodoro(5)],
+    );
+    expect((await tasks.getAll('uid-A')).map((item) => item.taskId), [3]);
+    expect((await habits.getAll('uid-A')).map((item) => item.habitId), [8]);
+    expect(
+      (await profiles.getAll('uid-A')).map((item) => item.pomodoroId),
+      [5],
+    );
+    expect((await tasks.getAll('uid-B')).single.title, 'Account B');
+  });
+
+  test('backup snapshot racing restore and task write sees a valid ordering',
+      () async {
+    final tasks = TasksDao(database);
+    final habits = HabitsDao(database);
+    final profiles = PomodoroProfilesDao(database);
+    final transactions = AccountDataTransactions(database);
+    await tasks.insert('uid-A', _task(1));
+    await habits.put('uid-A', _habit(7));
+    await profiles.insert('uid-A', _pomodoro(2));
+    await tasks.insert('uid-B', _task(99, title: 'Account B'));
+
+    final snapshotFuture = transactions.readBackupSnapshot('uid-A');
+    final restoreFuture = transactions.restoreBackup(
+      'uid-A',
+      tasks: [_task(3)],
+      habits: [_habit(8)],
+      pomodoros: [_pomodoro(5)],
+    );
+    final writeFuture = tasks.upsert('uid-A', _task(4, title: 'Concurrent'));
+
+    final snapshot = await snapshotFuture;
+    await Future.wait([restoreFuture, writeFuture]);
+    final sawOldRestoreState =
+        snapshot.habits.map((item) => item.habitId).join(',') == '7' &&
+            snapshot.pomodoros.map((item) => item.pomodoroId).join(',') == '2';
+    final sawNewRestoreState =
+        snapshot.habits.map((item) => item.habitId).join(',') == '8' &&
+            snapshot.pomodoros.map((item) => item.pomodoroId).join(',') == '5';
+    expect(sawOldRestoreState || sawNewRestoreState, isTrue);
+    expect(
+      snapshot.tasks.map((item) => item.taskId),
+      sawNewRestoreState ? contains(3) : contains(1),
+    );
+    final finalTaskIds =
+        (await tasks.getAll('uid-A')).map((item) => item.taskId).toSet();
+    expect(finalTaskIds.contains(3), isTrue);
+    expect(finalTaskIds.every((id) => id == 3 || id == 4), isTrue);
+    expect((await tasks.getAll('uid-B')).single.title, 'Account B');
+    expect(
+      await database.database.then(
+        (db) => db.rawQuery('PRAGMA foreign_key_check'),
+      ),
+      isEmpty,
+    );
+  });
 }

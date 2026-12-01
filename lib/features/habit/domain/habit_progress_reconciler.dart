@@ -1,5 +1,6 @@
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../core/database/account_context.dart';
 import '../../authentication/data/repositories/local_auth_repository.dart';
 import '../data/models/habit_model.dart';
 import 'habit_occurrence.dart';
@@ -21,11 +22,17 @@ class HabitProgressReconciler {
 
   DateTime get now => (_clock ?? (() => DateTime.now()))();
 
-  Future<List<HabitModel>> reconcile() =>
-      HabitsRepository.runSerializedMutation(_reconcile);
+  Future<List<HabitModel>> reconcile() {
+    final context = _habitsRepository.captureAccountContext();
+    return HabitsRepository.runSerializedMutation(() => _reconcile(context));
+  }
 
-  Future<List<HabitModel>> _reconcile() async {
+  Future<List<HabitModel>> _reconcile(AccountContext? context) async {
+    _habitsRepository.requireAccountContext(context);
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
     var habits = await _habitsRepository.getHabits().first;
+    _habitsRepository.requireAccountContext(context);
     for (final habit in habits) {
       final checked = _fit(habit.checkedDays, habit.durationDays);
       final opened = _fit(habit.openDays, habit.durationDays);
@@ -48,10 +55,13 @@ class HabitProgressReconciler {
             (habit.durationDays - completed).clamp(0, habit.durationDays),
       );
       if (!_matches(habit, updated)) {
-        await _habitsRepository.saveHabit(updated);
+        _habitsRepository.requireAccountContext(context);
+        await _habitsRepository.saveHabit(updated, context: context);
       }
     }
+    _habitsRepository.requireAccountContext(context);
     habits = await _habitsRepository.getHabits().first;
+    _habitsRepository.requireAccountContext(context);
     final completed = habits.fold<int>(
       0,
       (sum, habit) => sum + habit.checkedDays.where((value) => value).length,
@@ -67,7 +77,8 @@ class HabitProgressReconciler {
               .toInt(),
     );
     await _localUserDataRepository.updateUserData(
-      (current) => current.copyWith(
+      expectedUserId: expectedUserId,
+      update: (current) => current.copyWith(
         habitStreak: completed,
         completed: completed,
         missed: missed,

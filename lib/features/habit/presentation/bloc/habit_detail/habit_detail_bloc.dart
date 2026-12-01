@@ -2,6 +2,7 @@ import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../../../core/database/account_context.dart';
 import '../../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../../data/models/habit_model.dart';
 import '../../../domain/habit_occurrence.dart';
@@ -43,12 +44,15 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
     HabitRefreshRequested event,
     Emitter<HabitDetailState> emit,
   ) async {
+    final context = _habitsRepository.captureAccountContext();
     await HabitProgressReconciler(
       habitsRepository: _habitsRepository,
       localUserDataRepository: _localUserDataRepository,
       clock: _clock,
     ).reconcile();
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
     final habits = await _habitsRepository.getHabits().first;
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
     final found =
         habits.where((item) => item.habitId == state.initialHabit?.habitId);
     if (found.isEmpty) return;
@@ -69,15 +73,20 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
   Future<void> _onCompletionToggled(
     HabitCompletionToggled event,
     Emitter<HabitDetailState> emit,
-  ) =>
-      HabitsRepository.runSerializedMutation(
-        () => _applyCompletionToggled(event, emit),
-      );
+  ) {
+    final context = _habitsRepository.captureAccountContext();
+    return HabitsRepository.runSerializedMutation(
+      () => _applyCompletionToggled(event, emit, context),
+    );
+  }
 
   Future<void> _applyCompletionToggled(
     HabitCompletionToggled event,
     Emitter<HabitDetailState> emit,
+    AccountContext? context,
   ) async {
+    _habitsRepository.requireAccountContext(context);
+    final expectedUserId = _localUserDataRepository.currentUserId;
     final habit = state.initialHabit;
     if (habit == null ||
         event.dayIndex < 0 ||
@@ -102,16 +111,26 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
       dayNumber: event.dayIndex + 1,
       isCompleted: event.isCompleted,
       changedAt: now,
+      context: context,
     );
-    await _saveProgress(updated, emit);
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
+    await _saveProgress(
+      updated,
+      emit,
+      expectedUserId: context?.userId ?? expectedUserId,
+      context: context,
+    );
   }
 
   Future<void> _saveProgress(
     HabitModel habit,
     Emitter<HabitDetailState> emit, {
+    required String? expectedUserId,
+    required AccountContext? context,
     List<DateTime?>? scheduledAt,
   }) async {
     final allHabits = await _habitsRepository.getHabits().first;
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
     final completed = allHabits.fold<int>(
       0,
       (sum, item) => sum + item.checkedDays.where((value) => value).length,
@@ -125,14 +144,17 @@ class HabitDetailBloc extends Bloc<HabitDetailEvent, HabitDetailState> {
               .clamp(0, item.durationDays)
               .toInt(),
     );
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
     await _localUserDataRepository.updateUserData(
-      (current) => current.copyWith(
+      expectedUserId: expectedUserId,
+      update: (current) => current.copyWith(
         habitStreak: completed,
         missed: missed,
         completed: completed,
         streakLeft: remaining,
       ),
     );
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
     final dates = scheduledAt ?? _scheduledDates(habit);
     emit(
       state.copyWith(

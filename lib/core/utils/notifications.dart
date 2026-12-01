@@ -22,6 +22,7 @@ import '../../features/todolist/domain/todo_reminder_service.dart';
 import '../../features/todolist/domain/todos_repository.dart';
 import '../database/account_context.dart';
 import '../routes/route_name.dart';
+import 'notification_account_isolation.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -118,7 +119,8 @@ class NotificationService {
   static int _notificationGeneration = 0;
   static NotificationResponse? _pendingLaunchResponse;
   static int? _activeTaskDetailId;
-  static Future<void> _notificationReconciliationQueue = Future<void>.value();
+  static final NotificationOperationQueue _notificationReconciliationQueue =
+      NotificationOperationQueue();
 
   static Future<void> initialize({
     required SharedPreferences sharedPreferences,
@@ -187,33 +189,24 @@ class NotificationService {
     _isInitialized = true;
   }
 
-  static Future<void> activateAccount(String? uid) async {
+  static Future<void> activateAccount(String? uid) {
     final context = _accountSession?.current;
-    if (uid != null && context?.userId != uid) return;
+    if (uid != null && context?.userId != uid) return Future<void>.value();
     final generation = ++_notificationGeneration;
     _activeAccountUid = uid;
     _activeTaskDetailId = null;
-    await _notificationReconciliationQueue;
-    if (generation != _notificationGeneration) return;
-    final pending = await _plugin.pendingNotificationRequests();
-    for (final request in pending) {
-      if (generation != _notificationGeneration) return;
-      final payload = request.payload;
-      if (payload == null) continue;
-      try {
-        final data = Map<String, dynamic>.from(json.decode(payload) as Map);
-        if (data['type'] != _taskType &&
-            data['type'] != _habitType &&
-            data['type'] != 'pomodoro') {
-          continue;
-        }
-        if (uid == null || data['uid'] != uid) {
-          await _plugin.cancel(id: request.id);
-        }
-      } on Object {
-        // Unknown notifications are not assumed to belong to a feature account.
-      }
-    }
+    return _notificationReconciliationQueue.run(() async {
+      bool isCurrent() =>
+          generation == _notificationGeneration &&
+          _activeAccountUid == uid &&
+          (uid == null || _accountSession?.current?.userId == uid);
+
+      await cancelNotificationsForOtherAccounts(
+        plugin: _plugin,
+        uid: uid,
+        isCurrent: isCurrent,
+      );
+    });
   }
 
   static String _accountMetadataKey(String key, String uid) {
@@ -835,14 +828,9 @@ class NotificationService {
     int generation,
     String uid,
   ) {
-    final result = _notificationReconciliationQueue.then(
-      (_) => _reconcileTaskList(stableTasks, generation, uid),
+    return _notificationReconciliationQueue.run(
+      () => _reconcileTaskList(stableTasks, generation, uid),
     );
-    _notificationReconciliationQueue = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace __) {},
-    );
-    return result;
   }
 
   static Future<void> scheduleHabitNotification(
@@ -857,18 +845,17 @@ class NotificationService {
     if (context == null || context.userId != _activeAccountUid) {
       return Future.value();
     }
-    final result = _notificationReconciliationQueue.then(
-      (_) => _reconcileHabitNotifications(generation, context.userId),
+    return _notificationReconciliationQueue.run(
+      () => _reconcileHabitNotifications(generation, context.userId),
     );
-    _notificationReconciliationQueue =
-        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return result;
   }
 
   static Future<void> _reconcileHabitNotifications(
     int generation,
     String uid,
   ) async {
+    final accountContext = _accountSession?.current;
+    if (accountContext == null || accountContext.userId != uid) return;
     final preferences = _sharedPreferences;
     final habitsRepository = _habitsRepository;
     final todosRepository = _todosRepository;
@@ -928,7 +915,7 @@ class NotificationService {
         scheduleVersion: 1,
         legacyMissed: legacy.missed,
       );
-      await habitsRepository.saveHabit(migrated);
+      await habitsRepository.saveHabit(migrated, context: accountContext);
       if (!_isCurrentAccount(generation, uid)) return;
     }
     for (final habit in habits.where((item) => item.scheduleVersion >= 1)) {
@@ -974,12 +961,14 @@ class NotificationService {
                   scheduledAt: item.scheduledAt,
                 ),
               );
-      await habitsRepository.saveHabit(
+      await habitsRepository.saveHabitSchedule(
         habit.copyWith(
           occurrences: [...preserved, ...generated]
               .map((item) => item.toJson())
               .toList(),
         ),
+        scheduler.now,
+        context: accountContext,
       );
       if (!_isCurrentAccount(generation, uid)) return;
     }
@@ -1176,14 +1165,9 @@ class NotificationService {
       // service; its receiver reconciles the shared runtime snapshot.
       return;
     }
-    final result = _notificationReconciliationQueue.then(
-      (_) => _schedulePomodoroCompletion(runtime, uid, generation),
+    await _notificationReconciliationQueue.run(
+      () => _schedulePomodoroCompletion(runtime, uid, generation),
     );
-    _notificationReconciliationQueue = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace __) {},
-    );
-    await result;
   }
 
   static Future<void> _schedulePomodoroCompletion(

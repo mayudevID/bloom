@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -184,5 +185,57 @@ void main() {
 
     await expectLater(api.backupData(_stats()), throwsStateError);
     expect(api.getUpdateDate(), isNull);
+  });
+
+  test('rejects a statistics snapshot owned by a different account', () async {
+    session.activate('uid-A');
+    final writes = <_BackupWrite>[];
+    final api = SaveBackupStorageApi(
+      plugin: preferences,
+      database: database,
+      session: session,
+      authenticatedUid: () => session.current?.userId,
+      remoteWriter: (collection, uid, data) async {
+        writes.add(_BackupWrite(collection, uid, data));
+      },
+    );
+
+    await expectLater(
+      api.backupData(_stats().copyWith(userId: 'uid-B')),
+      throwsA(isA<AccountContextUnavailableException>()),
+    );
+    expect(writes, isEmpty);
+  });
+
+  test('an account switch during backup cannot redirect remote writes',
+      () async {
+    session.activate('uid-A');
+    final writeStarted = Completer<void>();
+    final releaseWrite = Completer<void>();
+    final writes = <_BackupWrite>[];
+    final api = SaveBackupStorageApi(
+      plugin: preferences,
+      database: database,
+      session: session,
+      authenticatedUid: () => session.current?.userId,
+      remoteWriter: (collection, uid, data) async {
+        writes.add(_BackupWrite(collection, uid, data));
+        if (collection == 'backupData') {
+          writeStarted.complete();
+          await releaseWrite.future;
+        }
+      },
+    );
+
+    final backup = api.backupData(_stats());
+    await writeStarted.future;
+    session.activate('uid-B');
+    releaseWrite.complete();
+    await backup;
+
+    expect(writes.map((write) => write.uid), ['uid-A', 'uid-A']);
+    expect(api.getUpdateDate(), isNull);
+    session.activate('uid-A');
+    expect(api.getUpdateDate(), isNotNull);
   });
 }

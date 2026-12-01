@@ -1,4 +1,5 @@
 import 'package:bloc/bloc.dart';
+import '../../../../../core/database/account_context.dart';
 import '../../../data/models/habit_model.dart';
 import 'package:equatable/equatable.dart';
 import '../../../../../core/utils/notifications.dart';
@@ -13,8 +14,14 @@ class HabitsOverviewBloc
   HabitsOverviewBloc({
     required HabitsRepository habitsRepository,
     required LocalUserDataRepository localUserDataRepository,
+    Future<void> Function(HabitModel)? cancelHabitNotifications,
+    Future<void> Function()? reconcileNotifications,
   })  : _habitsRepository = habitsRepository,
         _localUserDataRepository = localUserDataRepository,
+        _cancelHabitNotifications =
+            cancelHabitNotifications ?? cancelAllHabitNotifications,
+        _reconcileNotifications =
+            reconcileNotifications ?? reconcileHabitNotifications,
         super(HabitsOverviewState()) {
     on<HabitsOverviewSubscriptionRequested>(_onSubscriptionRequested);
     //on<HabitsOverviewHabitCompletionToggled>(_onHabitCompletionToggled);
@@ -27,6 +34,9 @@ class HabitsOverviewBloc
 
   final HabitsRepository _habitsRepository;
   final LocalUserDataRepository _localUserDataRepository;
+  final Future<void> Function(HabitModel) _cancelHabitNotifications;
+  final Future<void> Function() _reconcileNotifications;
+  AccountContext? _lastDeletedHabitContext;
 
   Future<void> _onSubscriptionRequested(
     HabitsOverviewSubscriptionRequested event,
@@ -57,18 +67,31 @@ class HabitsOverviewBloc
   Future<void> _onHabitDeleted(
     HabitsOverviewHabitDeleted event,
     Emitter<HabitsOverviewState> emit,
-  ) =>
-      HabitsRepository.runSerializedMutation(() => _deleteHabit(event, emit));
+  ) {
+    final context = _habitsRepository.captureAccountContext();
+    return HabitsRepository.runSerializedMutation(
+      () => _deleteHabit(event, emit, context),
+    );
+  }
 
   Future<void> _deleteHabit(
     HabitsOverviewHabitDeleted event,
     Emitter<HabitsOverviewState> emit,
+    AccountContext? context,
   ) async {
+    _habitsRepository.requireAccountContext(context);
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
+    await _habitsRepository.deleteHabit(
+      event.habit.habitId.toString(),
+      context: context,
+    );
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
+    _lastDeletedHabitContext = context;
     emit(state.copyWith(lastDeletedHabit: () => event.habit));
-    await cancelAllHabitNotifications(event.habit);
-    await _habitsRepository.deleteHabit(event.habit.habitId.toString());
     await _localUserDataRepository.updateUserData(
-      (current) => current.copyWith(
+      expectedUserId: expectedUserId,
+      update: (current) => current.copyWith(
         habitStreak: (current.habitStreak - event.habit.streak)
             .clamp(0, 1 << 31)
             .toInt(),
@@ -80,33 +103,54 @@ class HabitsOverviewBloc
             .toInt(),
       ),
     );
-    await reconcileHabitNotifications();
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
+    await _cancelHabitNotifications(event.habit);
+    if (!_habitsRepository.isAccountContextCurrent(context)) return;
+    await _reconcileNotifications();
   }
 
   Future<void> _onUndoDeletionRequested(
     HabitsOverviewUndoDeletionRequested event,
     Emitter<HabitsOverviewState> emit,
-  ) =>
-      HabitsRepository.runSerializedMutation(() => _undoDeletion(emit));
+  ) {
+    final context = _lastDeletedHabitContext;
+    return HabitsRepository.runSerializedMutation(
+      () => _undoDeletion(emit, context),
+    );
+  }
 
-  Future<void> _undoDeletion(Emitter<HabitsOverviewState> emit) async {
+  Future<void> _undoDeletion(
+    Emitter<HabitsOverviewState> emit,
+    AccountContext? context,
+  ) async {
+    if (!_habitsRepository.isAccountContextCurrent(context)) {
+      _lastDeletedHabitContext = null;
+      emit(state.copyWith(lastDeletedHabit: () => null));
+      return;
+    }
     assert(
       state.lastDeletedHabit != null,
       'Last deleted habit can not be null.',
     );
 
     final habit = state.lastDeletedHabit!;
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
+    _lastDeletedHabitContext = null;
     emit(state.copyWith(lastDeletedHabit: () => null));
-    await _habitsRepository.saveHabit(habit);
+    await _habitsRepository.saveHabit(habit, context: context);
     await _localUserDataRepository.updateUserData(
-      (current) => current.copyWith(
+      expectedUserId: expectedUserId,
+      update: (current) => current.copyWith(
         habitStreak: current.habitStreak + habit.streak,
         completed: current.completed + habit.streak,
         missed: current.missed + habit.missed,
         streakLeft: current.streakLeft + habit.streakLeft,
       ),
     );
-    await reconcileHabitNotifications();
+    if (_habitsRepository.isAccountContextCurrent(context)) {
+      await _reconcileNotifications();
+    }
   }
 
   void _onFilterChanged(

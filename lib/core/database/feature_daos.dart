@@ -449,7 +449,7 @@ class HabitsDao extends AccountDao {
         final payload = Map<String, dynamic>.from(
           jsonDecode(previousRow['payload_json']! as String) as Map,
         )..addAll(item);
-        _overlayOccurrenceProgress(payload, previousRow);
+        _overlayOccurrenceFields(payload, previousRow);
         mergedOccurrences.add(payload);
       }
     }
@@ -664,27 +664,36 @@ class HabitsDao extends AccountDao {
     DatabaseExecutor? inExecutor,
   }) async {
     check(userId);
-    final db = inExecutor ?? await executor;
+    if (inExecutor == null) {
+      return database.transaction(
+        (tx) => getAll(userId, inExecutor: tx),
+      );
+    }
+    final db = inExecutor;
     final rows = await db.query(
       'habits',
       where: 'user_id = ?',
       whereArgs: [userId],
       orderBy: 'habit_id',
     );
-    final values = <HabitModel>[];
-    for (final row in rows) {
-      values.add(
+    final occurrences = await db.query(
+      'habit_occurrences',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      orderBy: 'habit_id, day_number',
+    );
+    final byHabit = <int, List<Map<String, Object?>>>{};
+    for (final occurrence in occurrences) {
+      final habitId = occurrence['habit_id']! as int;
+      (byHabit[habitId] ??= <Map<String, Object?>>[]).add(occurrence);
+    }
+    return [
+      for (final row in rows)
         habitFromRow(
           row,
-          await db.query(
-            'habit_occurrences',
-            where: 'user_id = ? AND habit_id = ?',
-            whereArgs: [userId, row['habit_id']],
-          ),
+          byHabit[row['habit_id']! as int] ?? const [],
         ),
-      );
-    }
-    return values;
+    ];
   }
 
   Future<int> delete(String userId, int id) async {
@@ -935,15 +944,29 @@ Map<String, dynamic> _occurrencePayload(Map<String, Object?> row) {
   return payload;
 }
 
-void _overlayOccurrenceProgress(
+void _overlayOccurrenceFields(
   Map<String, dynamic> payload,
   Map<String, Object?> row,
 ) {
+  payload['id'] = row['occurrence_id'];
+  payload['dayNumber'] = row['day_number'];
+  final scheduled = row['scheduled_at_iso'];
+  if (scheduled is String) {
+    payload['scheduledAt'] = scheduled;
+  } else {
+    payload.remove('scheduledAt');
+  }
   final completed = row['completed_at_iso'];
   if (completed is String) {
     payload['completedAt'] = completed;
   } else {
     payload.remove('completedAt');
+  }
+  final zone = row['time_zone_name'];
+  if (zone is String) {
+    payload['timeZoneName'] = zone;
+  } else {
+    payload.remove('timeZoneName');
   }
 }
 

@@ -13,7 +13,7 @@ typedef DatabaseOpener = Future<Database> Function(
       onUpgrade,
 });
 
-/// Owns a single SQLite connection. It is deliberately not installed in app startup yet.
+/// Owns and reuses Bloom's application SQLite connection.
 class AppDatabase {
   AppDatabase({
     String? databasePath,

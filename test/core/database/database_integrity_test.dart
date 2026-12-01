@@ -17,6 +17,21 @@ class _DatabaseError extends DatabaseException {
   String toString() => 'DatabaseException(constraint failed)';
 }
 
+class _BusyDatabaseError extends DatabaseException {
+  _BusyDatabaseError(int resultCode)
+      : _resultCode = resultCode,
+        super('busy');
+
+  final int _resultCode;
+
+  @override
+  int? getResultCode() => _resultCode;
+  @override
+  Object? get result => null;
+  @override
+  String toString() => 'DatabaseException(busy)';
+}
+
 void main() {
   late Directory directory;
   late AppDatabase appDatabase;
@@ -52,6 +67,56 @@ void main() {
     expect(quick.foreignKeyViolationCount, 0);
     expect(full.status, IntegrityStatus.healthy);
     expect(full.level, IntegrityCheckLevel.full);
+  });
+
+  test('schema keeps account keys, occurrence foreign keys, and query indexes',
+      () async {
+    final db = await appDatabase.database;
+    final taskColumns = await db.rawQuery("PRAGMA table_info('tasks')");
+    final primaryKeyPositions = {
+      for (final row in taskColumns)
+        if (row['pk'] != 0) row['name']: row['pk'],
+    };
+    expect(primaryKeyPositions, {'user_id': 1, 'task_id': 2});
+
+    final occurrenceForeignKeys =
+        await db.rawQuery("PRAGMA foreign_key_list('habit_occurrences')");
+    expect(
+      occurrenceForeignKeys.map((row) => [row['from'], row['to']]),
+      containsAll([
+        ['user_id', 'user_id'],
+        ['habit_id', 'habit_id'],
+      ]),
+    );
+    final occurrenceIndexes =
+        await db.rawQuery("PRAGMA index_list('habit_occurrences')");
+    expect(
+      occurrenceIndexes.map((row) => row['name']),
+      containsAll([
+        'idx_habit_occurrences_schedule',
+        'idx_habit_occurrences_progress',
+      ]),
+    );
+
+    final taskPlan = await db.rawQuery(
+      '''EXPLAIN QUERY PLAN SELECT task_id FROM tasks
+         WHERE user_id = ? AND is_time = 1 AND is_checked = 0 AND date_time_ms >= ?''',
+      ['uid-A', 1000],
+    );
+    final occurrencePlan = await db.rawQuery(
+      '''EXPLAIN QUERY PLAN SELECT occurrence_id FROM habit_occurrences
+         WHERE user_id = ? AND habit_id = ? AND scheduled_at_ms >= ?
+         AND completed_at_ms IS NULL''',
+      ['uid-A', 9, 1000],
+    );
+    expect(
+      taskPlan.map((row) => row['detail'].toString()).join(' '),
+      contains('idx_tasks_reminders'),
+    );
+    expect(
+      occurrencePlan.map((row) => row['detail'].toString()).join(' '),
+      contains('idx_habit_occurrences_schedule'),
+    );
   });
 
   test('incompatible required schema is reported without modifying it',
@@ -120,5 +185,13 @@ void main() {
     );
     expect(failure.kind, DatabaseFailureKind.constraintViolation);
     expect(failure.recoveryAction, RecoveryAction.diagnose);
+  });
+
+  test('SQLite busy and locked errors remain retryable', () {
+    for (final code in [5, 6]) {
+      final failure = classifyDatabaseFailure(_BusyDatabaseError(code));
+      expect(failure.kind, DatabaseFailureKind.busy);
+      expect(failure.recoveryAction, RecoveryAction.retry);
+    }
   });
 }

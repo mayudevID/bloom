@@ -2,6 +2,7 @@ import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../../../core/database/account_context.dart';
 import '../../../../../core/utils/constant.dart';
 import '../../../../../core/utils/function.dart';
 import '../../../../../core/utils/notifications.dart';
@@ -84,11 +85,16 @@ class AddHabitCubit extends Cubit<AddHabitState> {
     emit(state.copyWith(openDays: value));
   }
 
-  Future<bool?> saveHabit() =>
-      HabitsRepository.runSerializedMutation(_saveHabit);
+  Future<bool?> saveHabit() {
+    final context = _habitsRepository.captureAccountContext();
+    return HabitsRepository.runSerializedMutation(() => _saveHabit(context));
+  }
 
-  Future<bool?> _saveHabit() async {
+  Future<bool?> _saveHabit(AccountContext? context) async {
     if (_saving || _saved) return null;
+    _habitsRepository.requireAccountContext(context);
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
     _saving = true;
     try {
       final Map<int, bool> dayMap = [
@@ -121,6 +127,7 @@ class AddHabitCubit extends Cubit<AddHabitState> {
 
       var habitId = getRandomId();
       final existingHabits = await _habitsRepository.getHabits().first;
+      _habitsRepository.requireAccountContext(context);
       while (existingHabits.any((habit) => habit.habitId == habitId)) {
         habitId = (habitId + 1) % 100000000;
       }
@@ -151,7 +158,9 @@ class AddHabitCubit extends Cubit<AddHabitState> {
             occurrences.map((occurrence) => occurrence.toJson()).toList(),
         scheduleVersion: 1,
       );
-      await _habitsRepository.saveHabit(habitModel);
+      await _habitsRepository.saveHabit(habitModel, context: context);
+      _saved = true;
+      _habitsRepository.requireAccountContext(context);
       var remindersScheduled = true;
       try {
         await reconcileHabitNotifications();
@@ -163,11 +172,11 @@ class AddHabitCubit extends Cubit<AddHabitState> {
       }
 
       await _localUserDataRepository.updateUserData(
-        (current) => current.copyWith(
+        expectedUserId: expectedUserId,
+        update: (current) => current.copyWith(
           streakLeft: current.streakLeft + state.durationDays,
         ),
       );
-      _saved = true;
       return remindersScheduled;
     } catch (e) {
       rethrow;

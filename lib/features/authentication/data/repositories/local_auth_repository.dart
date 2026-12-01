@@ -37,9 +37,12 @@ class LocalUserDataRepository {
   }
 
   Stream<UserData> getUserData() => _userStreamController.asBroadcastStream();
-  UserData getUserDataDirect() => UserData.fromJson(
-        json.decode(_sharedPreferences.getString(kUserDataKey) ?? ""),
-      );
+  UserData getUserDataDirect() {
+    final raw = _sharedPreferences.getString(kUserDataKey);
+    return raw == null ? UserData.empty : UserData.fromJson(json.decode(raw));
+  }
+
+  String? get currentUserId => getUserDataDirect().userId;
 
   Future<void> saveUserData(UserData userData) async {
     await _serialize(() async {
@@ -67,12 +70,17 @@ class LocalUserDataRepository {
 
   /// Applies a profile change to the latest persisted value while holding the
   /// same mutation queue used by Pomodoro credits and ordinary profile saves.
-  Future<UserData> updateUserData(UserData Function(UserData current) update) {
+  Future<UserData?> updateUserData({
+    required String? expectedUserId,
+    required UserData Function(UserData current) update,
+  }) {
     return _serialize(() async {
+      if (expectedUserId == null) return null;
       await _sharedPreferences.reload();
       final raw = _sharedPreferences.getString(kUserDataKey);
-      if (raw == null) return UserData.empty;
+      if (raw == null) return null;
       final current = UserData.fromJson(json.decode(raw));
+      if (current.userId != expectedUserId) return null;
       final updated = update(current);
       if (updated.userId != current.userId) {
         throw ArgumentError(

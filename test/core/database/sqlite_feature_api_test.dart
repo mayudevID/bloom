@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bloom/core/database/account_context.dart';
@@ -64,6 +65,16 @@ HabitModel _habit(int id) => HabitModel(
         },
       ],
     );
+
+class _DelayedIntProjection extends AccountProjection<int> {
+  _DelayedIntProjection(AccountContextSession session) : super(session);
+
+  final requests = <String, Completer<List<int>>>{};
+
+  @override
+  Future<List<int>> load(String userId) =>
+      (requests[userId] ??= Completer<List<int>>()).future;
+}
 
 PomodoroModel _pomodoro(int id) => PomodoroModel(
       pomodoroId: id,
@@ -184,5 +195,24 @@ void main() {
       5,
     );
     expect((await pomodoroRepository.getRecentList().first).pomodoroId, 5);
+  });
+
+  test('a delayed previous-account query cannot overwrite the current stream',
+      () async {
+    final projection = _DelayedIntProjection(session);
+    final accountA = session.activate('uid-A');
+    final loadA = projection.refreshFor(accountA);
+    final accountB = session.activate('uid-B');
+    expect(projection.projection.value, isEmpty);
+
+    final loadB = projection.refreshFor(accountB);
+    projection.requests['uid-B']!.complete([2]);
+    await loadB;
+    expect(projection.projection.value, [2]);
+
+    projection.requests['uid-A']!.complete([1]);
+    await loadA;
+    expect(projection.projection.value, [2]);
+    await projection.dispose();
   });
 }

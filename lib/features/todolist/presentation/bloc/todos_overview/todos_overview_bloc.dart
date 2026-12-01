@@ -1,7 +1,7 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 
-import '../../../../authentication/data/models/user_data.dart';
+import '../../../../../core/database/account_context.dart';
 import '../../../../authentication/data/repositories/local_auth_repository.dart';
 import '../../../data/models/task_model.dart';
 import '../../../domain/todos_history_repository.dart';
@@ -29,6 +29,7 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
 
   final TodosRepository _todosRepository;
   final LocalUserDataRepository _localUserDataRepository;
+  AccountContext? _lastDeletedTodoContext;
 
   Future<void> _onSubscriptionRequested(
     TodosOverviewSubscriptionRequested event,
@@ -52,33 +53,36 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     TodosOverviewTodoCompletionToggled event,
     Emitter<TodosOverviewState> emit,
   ) async {
+    final context = _todosRepository.captureAccountContext();
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
     final changed = await _todosRepository.setCompletion(
       event.todo,
       event.isCompleted,
+      context: context,
     );
     if (!changed) return;
-    final currUserData = _localUserDataRepository.getUserDataDirect();
-    final newUserData = UserData(
-      userId: currUserData.userId,
-      email: currUserData.email,
-      name: currUserData.name,
-      habitStreak: currUserData.habitStreak,
-      taskCompleted: event.isCompleted
-          ? currUserData.taskCompleted + 1
-          : (currUserData.taskCompleted - 1).clamp(0, 1 << 31).toInt(),
-      totalFocus: currUserData.totalFocus,
-      missed: currUserData.missed,
-      completed: currUserData.completed,
-      streakLeft: currUserData.streakLeft,
+    await _localUserDataRepository.updateUserData(
+      expectedUserId: expectedUserId,
+      update: (current) => current.copyWith(
+        taskCompleted: event.isCompleted
+            ? current.taskCompleted + 1
+            : (current.taskCompleted - 1).clamp(0, 1 << 31).toInt(),
+      ),
     );
-    await _localUserDataRepository.saveUserData(newUserData);
   }
 
   Future<void> _onTodoDeleted(
     TodosOverviewTodoDeleted event,
     Emitter<TodosOverviewState> emit,
   ) async {
-    final archived = await _todosRepository.moveTodoToHistory(event.todo);
+    final context = _todosRepository.captureAccountContext();
+    final archived = await _todosRepository.moveTodoToHistory(
+      event.todo,
+      context: context,
+    );
+    if (!_todosRepository.isAccountContextCurrent(context)) return;
+    _lastDeletedTodoContext = context;
     emit(state.copyWith(lastDeletedTodo: () => archived));
   }
 
@@ -92,7 +96,14 @@ class TodosOverviewBloc extends Bloc<TodosOverviewEvent, TodosOverviewState> {
     );
 
     final todo = state.lastDeletedTodo!;
-    await _todosRepository.restoreTodoFromHistory(todo);
+    final context = _lastDeletedTodoContext;
+    if (!_todosRepository.isAccountContextCurrent(context)) {
+      _lastDeletedTodoContext = null;
+      emit(state.copyWith(lastDeletedTodo: () => null));
+      return;
+    }
+    await _todosRepository.restoreTodoFromHistory(todo, context: context);
+    _lastDeletedTodoContext = null;
     emit(state.copyWith(lastDeletedTodo: () => null));
   }
 

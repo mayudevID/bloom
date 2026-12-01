@@ -1,6 +1,7 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 
+import '../../../../../core/database/account_context.dart';
 import '../../../../../core/utils/constant.dart';
 import '../../../../../core/utils/notifications.dart';
 import '../../../../authentication/data/repositories/local_auth_repository.dart';
@@ -86,11 +87,16 @@ class EditHabitCubit extends Cubit<EditHabitState> {
     emit(state.copyWith(openDays: value));
   }
 
-  Future<bool?> saveHabit() =>
-      HabitsRepository.runSerializedMutation(_saveHabit);
+  Future<bool?> saveHabit() {
+    final context = _habitsRepository.captureAccountContext();
+    return HabitsRepository.runSerializedMutation(() => _saveHabit(context));
+  }
 
-  Future<bool?> _saveHabit() async {
+  Future<bool?> _saveHabit(AccountContext? context) async {
     if (_saving || _saved) return null;
+    _habitsRepository.requireAccountContext(context);
+    final expectedUserId =
+        context?.userId ?? _localUserDataRepository.currentUserId;
     _saving = true;
     emit(state.copyWith(editHabitStatus: EditHabitStatus.load));
     try {
@@ -198,7 +204,13 @@ class EditHabitCubit extends Cubit<EditHabitState> {
         legacyMissed: _habitModel.legacyMissed,
       );
 
-      await _habitsRepository.saveHabitSchedule(newHabitModel, now);
+      await _habitsRepository.saveHabitSchedule(
+        newHabitModel,
+        now,
+        context: context,
+      );
+      _saved = true;
+      _habitsRepository.requireAccountContext(context);
       var remindersScheduled = true;
       try {
         await reconcileHabitNotifications();
@@ -207,7 +219,8 @@ class EditHabitCubit extends Cubit<EditHabitState> {
       }
 
       await _localUserDataRepository.updateUserData(
-        (current) => current.copyWith(
+        expectedUserId: expectedUserId,
+        update: (current) => current.copyWith(
           habitStreak:
               (current.habitStreak + newHabitModel.streak - _habitModel.streak)
                   .clamp(0, 1 << 31)
@@ -238,7 +251,6 @@ class EditHabitCubit extends Cubit<EditHabitState> {
           notificationSchedulingFailed: !remindersScheduled,
         ),
       );
-      _saved = true;
       return remindersScheduled;
     } on Object {
       emit(state.copyWith(editHabitStatus: EditHabitStatus.error));

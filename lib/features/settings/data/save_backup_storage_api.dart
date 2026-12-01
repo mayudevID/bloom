@@ -56,6 +56,9 @@ class SaveBackupStorageApi extends SaveBackupApi {
     if (_authenticatedUid() != uid) {
       throw const AccountContextUnavailableException();
     }
+    if (statData.userId != uid) {
+      throw const AccountContextUnavailableException();
+    }
 
     final snapshot =
         await AccountDataTransactions(_database).readBackupSnapshot(uid);

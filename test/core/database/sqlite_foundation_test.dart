@@ -11,11 +11,14 @@ import 'package:bloom/core/database/migration/legacy_data_reader.dart';
 import 'package:bloom/core/database/migration/legacy_ownership_resolver.dart';
 import 'package:bloom/core/database/migration/migration_result.dart';
 import 'package:bloom/features/habit/data/models/habit_model.dart';
+import 'package:bloom/features/habit/domain/habit_schedule_engine.dart';
 import 'package:bloom/features/pomodoro/data/models/pomodoro_model.dart';
 import 'package:bloom/features/todolist/data/models/task_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 class _Reader extends LegacyDataReader {
   _Reader(this.data);
@@ -75,6 +78,7 @@ void main() {
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    tz_data.initializeTimeZones();
   });
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('bloom-sqlite-');
@@ -192,6 +196,28 @@ void main() {
     await closingDb.close();
   });
 
+  test('close during an active transaction preserves its committed result',
+      () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final operation = appDb.transaction((tx) async {
+      await TasksDao(appDb).insert('uid-A', _task(2), inExecutor: tx);
+      started.complete();
+      await release.future;
+    });
+    await started.future;
+    final closing = appDb.close();
+    release.complete();
+    await operation;
+    await closing;
+
+    appDb = AppDatabase(
+      databasePath: '${temp.path}/bloom.db',
+      factory: databaseFactoryFfi,
+    );
+    expect((await TasksDao(appDb).get('uid-A', 2))?.taskId, 2);
+  });
+
   test('account-scoped tasks preserve identifiers and unknown tags', () async {
     final dao = TasksDao(appDb);
     await dao.insert('uid-A', _task(7));
@@ -211,6 +237,52 @@ void main() {
     await expectLater(
       dao.getAll('  '),
       throwsA(isA<InvalidAccountIdException>()),
+    );
+  });
+
+  test('UTC and local task reminder times preserve ISO and epoch on reopen',
+      () async {
+    final utcReminder = DateTime.utc(2026, 1, 2, 3, 4, 5, 678);
+    final localReminder = DateTime(2026, 1, 2, 9, 14, 15, 678);
+    final tasks = TasksDao(appDb);
+    await tasks.insert('uid-A', _task(81).copyWith(dateTime: utcReminder));
+    await tasks.insert('uid-A', _task(82).copyWith(dateTime: localReminder));
+
+    final rows = await (await appDb.database).query(
+      'tasks',
+      where: 'user_id = ?',
+      whereArgs: ['uid-A'],
+      orderBy: 'task_id',
+    );
+    expect(rows[0]['date_time_ms'], utcReminder.millisecondsSinceEpoch);
+    expect(rows[0]['date_time_iso'], utcReminder.toIso8601String());
+    expect(rows[1]['date_time_ms'], localReminder.millisecondsSinceEpoch);
+    expect(rows[1]['date_time_iso'], localReminder.toIso8601String());
+
+    await appDb.close();
+    appDb = AppDatabase(
+      databasePath: '${temp.path}/bloom.db',
+      factory: databaseFactoryFfi,
+    );
+    final restored = await tasks.getAll('uid-A');
+    final restoredById = {for (final task in restored) task.taskId: task};
+    expect(restoredById[81]!.dateTime.isUtc, isTrue);
+    expect(
+      restoredById[81]!.dateTime.toIso8601String(),
+      utcReminder.toIso8601String(),
+    );
+    expect(
+      restoredById[81]!.dateTime.millisecondsSinceEpoch,
+      utcReminder.millisecondsSinceEpoch,
+    );
+    expect(restoredById[82]!.dateTime.isUtc, isFalse);
+    expect(
+      restoredById[82]!.dateTime.toIso8601String(),
+      localReminder.toIso8601String(),
+    );
+    expect(
+      restoredById[82]!.dateTime.millisecondsSinceEpoch,
+      localReminder.millisecondsSinceEpoch,
     );
   });
 
@@ -254,6 +326,57 @@ void main() {
       throwsA(isA<DatabaseConflictException>()),
     );
     await tasks.insert('uid-B', _task(12));
+  });
+
+  test('history restoration rolls back its delete when active insert fails',
+      () async {
+    final tasks = TasksDao(appDb);
+    final history = TaskHistoryDao(appDb);
+    await tasks.insert('uid-A', _task(13));
+    await history.moveToHistory('uid-A', 13);
+    await tasks.insert('uid-B', _task(13, title: 'Account B'));
+
+    final db = await appDb.database;
+    await db.execute('''
+      CREATE TRIGGER reject_history_restore
+      BEFORE INSERT ON tasks
+      WHEN NEW.user_id = 'uid-A'
+      BEGIN
+        SELECT RAISE(ABORT, 'injected restore failure');
+      END
+    ''');
+    await expectLater(
+      history.moveToActive('uid-A', 13),
+      throwsA(isA<Exception>()),
+    );
+    expect(await history.get('uid-A', 13), isNotNull);
+    expect(await tasks.get('uid-A', 13), isNull);
+    expect((await tasks.get('uid-B', 13))!.title, 'Account B');
+
+    await db.execute('DROP TRIGGER reject_history_restore');
+    await history.moveToActive('uid-A', 13);
+    expect(await history.get('uid-A', 13), isNull);
+    expect(await tasks.get('uid-A', 13), isNotNull);
+    expect((await tasks.get('uid-B', 13))!.title, 'Account B');
+  });
+
+  test('concurrent task movement leaves one account-scoped history record',
+      () async {
+    final tasks = TasksDao(appDb);
+    final history = TaskHistoryDao(appDb);
+    await tasks.insert('uid-A', _task(14));
+    await tasks.insert('uid-B', _task(14, title: 'Account B'));
+
+    final moved = await Future.wait([
+      history.moveToHistory('uid-A', 14),
+      history.moveToHistory('uid-A', 14),
+    ]);
+
+    expect(moved.map((task) => task.taskId), [14, 14]);
+    expect(await tasks.get('uid-A', 14), isNull);
+    expect((await history.getAll('uid-A')).map((task) => task.taskId), [14]);
+    expect((await tasks.get('uid-B', 14))!.title, 'Account B');
+    expect(await history.getAll('uid-B'), isEmpty);
   });
 
   test(
@@ -337,6 +460,144 @@ void main() {
       '2026-01-02T08:00:00.000Z',
     );
     expect(restored.occurrences.single['customPayload'], 'retained');
+  });
+
+  test('stale habit configuration cannot replace relational occurrence fields',
+      () async {
+    final dao = HabitsDao(appDb);
+    final initial = _habit(29).copyWith(
+      checkedDays: const [false, false],
+      streak: 0,
+      streakLeft: 2,
+      occurrences: [
+        {
+          'id': 'occ-29-1',
+          'dayNumber': 1,
+          'scheduledAt': '2026-01-02T12:00:00.000Z',
+          'timeZoneName': 'Asia/Jakarta',
+          'customPayload': 'keep me',
+        },
+      ],
+    );
+    await dao.put('uid-A', initial);
+    final stale = (await dao.get('uid-A', 29))!;
+
+    final newerScheduledAt = DateTime.utc(2026, 1, 5, 8);
+    await (await appDb.database).update(
+      'habit_occurrences',
+      {
+        'day_number': 2,
+        'scheduled_at_ms': newerScheduledAt.millisecondsSinceEpoch,
+        'scheduled_at_iso': newerScheduledAt.toIso8601String(),
+        'time_zone_name': 'America/New_York',
+      },
+      where: 'user_id = ? AND occurrence_id = ?',
+      whereArgs: ['uid-A', 'occ-29-1'],
+    );
+    final staleOccurrence = Map<String, dynamic>.from(stale.occurrences.single)
+      ..['dayNumber'] = 1
+      ..['scheduledAt'] = '2026-01-02T12:00:00.000Z'
+      ..['timeZoneName'] = 'Asia/Jakarta';
+    await dao.put(
+      'uid-A',
+      stale.copyWith(title: 'Edited title', occurrences: [staleOccurrence]),
+    );
+
+    final restored = (await dao.get('uid-A', 29))!;
+    expect(restored.title, 'Edited title');
+    expect(restored.occurrences.single['id'], 'occ-29-1');
+    expect(restored.occurrences.single['dayNumber'], 2);
+    expect(
+      restored.occurrences.single['scheduledAt'],
+      newerScheduledAt.toIso8601String(),
+    );
+    expect(restored.occurrences.single['timeZoneName'], 'America/New_York');
+    expect(restored.occurrences.single['customPayload'], 'keep me');
+  });
+
+  test('DST occurrence instants and IANA zones survive SQLite reopen',
+      () async {
+    final location = tz.getLocation('America/New_York');
+    const engine = HabitScheduleEngine();
+    final dates = [
+      [2026, 3, 7], // before the spring transition
+      [2026, 3, 8], // nonexistent 02:30 wall time
+      [2026, 3, 9], // after the spring transition
+      [2026, 11, 1], // ambiguous 01:30 wall time
+      [2026, 11, 2], // after the fall transition
+    ];
+    final occurrences = <Map<String, dynamic>>[];
+    for (var index = 0; index < dates.length; index++) {
+      final year = dates[index][0];
+      final month = dates[index][1];
+      final day = dates[index][2];
+      final localMidnight = tz.TZDateTime(location, year, month, day);
+      final hour = month == 3 ? 2 : 1;
+      final generated = engine
+          .generate(
+            habitId: 30,
+            startReference: localMidnight,
+            duration: 1,
+            weekdays: [localMidnight.weekday],
+            hour: hour,
+            minute: 30,
+            location: location,
+          )
+          .single;
+      occurrences.add({
+        'id': 'dst-${index + 1}',
+        'dayNumber': index + 1,
+        'scheduledAt': generated.scheduledAt.toIso8601String(),
+        'timeZoneName': location.name,
+      });
+    }
+    final springGap = DateTime.parse(occurrences[1]['scheduledAt'] as String);
+    final fallOverlap = DateTime.parse(occurrences[3]['scheduledAt'] as String);
+    expect(tz.TZDateTime.from(springGap, location).hour, 3);
+    expect(fallOverlap.toUtc(), DateTime.utc(2026, 11, 1, 5, 30));
+
+    await HabitsDao(appDb).put(
+      'uid-A',
+      _habit(30).copyWith(
+        timeOfDay: DateTime(2000, 1, 1, 2, 30),
+        durationDays: 5,
+        occurrences: occurrences,
+      ),
+    );
+    await HabitOccurrencesDao(appDb).markCompleted(
+      'uid-A',
+      'dst-1',
+      DateTime.utc(2026, 3, 7, 15),
+    );
+    final beforeClose = (await HabitsDao(appDb).get('uid-A', 30))!;
+    await appDb.close();
+    appDb = AppDatabase(
+      databasePath: '${temp.path}/bloom.db',
+      factory: databaseFactoryFfi,
+    );
+    final afterReopen = (await HabitsDao(appDb).get('uid-A', 30))!;
+
+    expect(
+      afterReopen.occurrences.map((item) => item['scheduledAt']),
+      beforeClose.occurrences.map((item) => item['scheduledAt']),
+    );
+    expect(
+      afterReopen.occurrences.every(
+        (item) => item['timeZoneName'] == 'America/New_York',
+      ),
+      isTrue,
+    );
+    expect(
+      afterReopen.occurrences.first['completedAt'],
+      beforeClose.occurrences.first['completedAt'],
+    );
+    expect(afterReopen.timeOfDay.hour, 2);
+    expect(afterReopen.timeOfDay.minute, 30);
+    expect(
+      DateTime.parse(afterReopen.occurrences[3]['scheduledAt'] as String)
+          .toUtc(),
+      DateTime.utc(2026, 11, 1, 5, 30),
+    );
   });
 
   test('occurrence completion can be intentionally undone', () async {
